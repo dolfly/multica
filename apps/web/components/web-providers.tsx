@@ -6,6 +6,7 @@ import { CoreProvider } from "@multica/core/platform";
 import { installUserTimingCap } from "@multica/core/diagnostics";
 import { registerEE } from "@multica/ee";
 import { createBrowserCookieLocaleAdapter } from "@multica/core/i18n/browser";
+import { parseMaxUploadBytes } from "@multica/core/constants/upload";
 import type { SupportedLocale } from "@multica/core/i18n";
 import packageJson from "../package.json";
 import { LocaleBundle } from "@/components/i18n/locale-bundle";
@@ -55,6 +56,13 @@ function deriveWsUrl(): string | undefined {
 const WEB_VERSION =
   process.env.NEXT_PUBLIC_APP_VERSION || packageJson.version || "dev";
 
+// Build-time per-file upload cap (Dockerfile.web bakes it in). The API reads
+// the same value from MULTICA_MAX_UPLOAD_BYTES and stays the authority; this
+// only keeps the browser from sending a file the server would reject.
+const MAX_UPLOAD_BYTES = parseMaxUploadBytes(
+  process.env.NEXT_PUBLIC_MAX_UPLOAD_BYTES,
+);
+
 registerEE();
 
 export function WebProviders({
@@ -95,6 +103,7 @@ export function WebProviders({
           onLogin={setLoggedInCookie}
           onLogout={clearLoggedInCookie}
           identity={identity}
+          maxUploadBytes={MAX_UPLOAD_BYTES}
           locale={locale}
           resources={resources}
           localeAdapter={localeAdapter}

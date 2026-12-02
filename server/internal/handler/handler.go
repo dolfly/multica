@@ -133,6 +133,11 @@ type Config struct {
 	// MaxPreviewSizeBytes bounds text-backed attachment previews independently
 	// of upload/download limits. Zero selects the default 2 MiB limit.
 	MaxPreviewSizeBytes int64
+	// MaxUploadSizeBytes is the per-file upload cap parsed from
+	// MULTICA_MAX_UPLOAD_BYTES. Zero selects the default 100 MiB limit; values
+	// above the ceiling are clamped. It backs the request body cap, the
+	// multipart memory budget, the per-part size check and the 413 message.
+	MaxUploadSizeBytes int64
 	// AttachmentFrameAncestors are trusted browser origins allowed to embed
 	// attachment preview responses. In production this should mirror the
 	// frontend/CORS origin allowlist so split app/api self-hosted deployments

@@ -28,6 +28,7 @@ import {
   configureShortcutPlatform,
   configureShortcutRuntime,
 } from "../shortcuts/platform";
+import { configureMaxUploadSize } from "../constants/upload";
 
 // Module-level singletons — created once at first render, never recreated.
 // Vite HMR preserves module-level state, so these survive hot reloads.
@@ -49,6 +50,7 @@ interface InitCoreOptions {
   onSessionExpired?: () => void;
   cookieAuth?: boolean;
   identity?: ClientIdentity;
+  maxUploadBytes?: number;
 }
 
 function initCore({
@@ -59,8 +61,13 @@ function initCore({
   onSessionExpired,
   cookieAuth,
   identity,
+  maxUploadBytes,
 }: InitCoreOptions) {
   if (initialized) return;
+
+  // Build-time upload cap, resolved by the app shell. Set before any child
+  // renders so the first upload already sees the configured limit.
+  configureMaxUploadSize(maxUploadBytes);
 
   configureShortcutPlatform(
     identity?.os === "macos" ||
@@ -147,6 +154,7 @@ export function CoreProvider({
   onLogout,
   onSessionExpired,
   identity,
+  maxUploadBytes,
   locale,
   resources,
   localeAdapter,
@@ -165,6 +173,7 @@ export function CoreProvider({
         onSessionExpired,
         cookieAuth,
         identity,
+        maxUploadBytes,
       }),
     [],
   );

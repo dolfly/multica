@@ -52,6 +52,10 @@ RUN pnpm install --frozen-lockfile --offline
 
 ARG NEXT_PUBLIC_APP_VERSION=dev
 ENV NEXT_PUBLIC_APP_VERSION=$NEXT_PUBLIC_APP_VERSION
+# Per-file upload cap baked into the client bundle. Must match the API's
+# MULTICA_MAX_UPLOAD_BYTES; changing it requires a rebuild.
+ARG NEXT_PUBLIC_MAX_UPLOAD_BYTES=104857600
+ENV NEXT_PUBLIC_MAX_UPLOAD_BYTES=$NEXT_PUBLIC_MAX_UPLOAD_BYTES
 ENV STANDALONE=true
 
 # Build the web app (standalone output for minimal runtime)

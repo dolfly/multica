@@ -55,7 +55,7 @@ import {
   type UploadContext,
   type UploadResult,
 } from "@multica/core/hooks/use-file-upload";
-import { MAX_FILE_SIZE } from "@multica/core/constants/upload";
+import { maxFileSize, formatMaxFileSize } from "@multica/core/constants/upload";
 import { useT } from "../i18n";
 import { storageLimitRefusal, type StorageLimitRefusal } from "../billing/storage-limit-notice";
 import type { UploadGate } from "./use-upload-gate";
@@ -401,10 +401,10 @@ export function useCoordinatedUploads(
 
       const pastedText = pastedTextSource(file);
 
-      if (file.size > MAX_FILE_SIZE) {
+      if (file.size > maxFileSize()) {
         // Never enters the coordinator, and never enters the draft either —
         // see the settle handler below for why a failure leaves no placeholder.
-        const reason = "File exceeds 100 MB limit";
+        const reason = `File exceeds ${formatMaxFileSize()} limit`;
         if (pastedText !== undefined) {
           // A paste has no on-disk copy to re-attach from, so the text goes
           // back into the composer instead of being lost with the upload.
