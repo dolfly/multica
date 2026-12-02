@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -155,16 +156,22 @@ func TestParseUploadFormDefaultLimit(t *testing.T) {
 		t.Fatalf("default maxUploadSize() = %d, want %d", got, DefaultMaxUploadSize)
 	}
 
-	var envelope bytes.Buffer
-	writer := multipart.NewWriter(&envelope)
+	// The closing boundary has to arrive after the file bytes: a body whose
+	// last part is never closed makes mime/multipart treat the truncation as a
+	// normal end of file, so the part parses as a 0-byte file instead of
+	// tripping the per-part size check.
+	var head bytes.Buffer
+	writer := multipart.NewWriter(&head)
 	if _, err := writer.CreateFormFile("file", "attachment.bin"); err != nil {
 		t.Fatal(err)
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	prefixLen := envelope.Len()
-	body := io.MultiReader(bytes.NewReader(envelope.Bytes()[:prefixLen]), io.LimitReader(uploadZeroReader{}, DefaultMaxUploadSize+1))
+	prefix := append([]byte(nil), head.Bytes()...)
+	suffix := []byte(fmt.Sprintf("\r\n--%s--\r\n", writer.Boundary()))
+	body := io.MultiReader(
+		bytes.NewReader(prefix),
+		io.LimitReader(uploadZeroReader{}, DefaultMaxUploadSize+1),
+		bytes.NewReader(suffix),
+	)
 	req := httptest.NewRequest(http.MethodPost, "/api/upload-file", body)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	err := h.parseUploadForm(httptest.NewRecorder(), req)

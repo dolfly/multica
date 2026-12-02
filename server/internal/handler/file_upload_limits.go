@@ -94,6 +94,11 @@ func (h *Handler) parseUploadForm(w http.ResponseWriter, r *http.Request) error 
 			return &http.MaxBytesError{Limit: maxUpload}
 		}
 	}
+	// A body cut off exactly at the request cap can reach here as a final part
+	// with no bytes and no error: mime/multipart treats an unterminated part as
+	// a normal end of file. That is indistinguishable from a deliberately empty
+	// upload, so it is left alone rather than rejected with a size check —
+	// rejecting size == 0 would break legitimate empty-file uploads.
 	return nil
 }
 
