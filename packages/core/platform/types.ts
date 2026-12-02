@@ -37,6 +37,10 @@ export interface CoreProviderProps {
   onSessionExpired?: () => void;
   /** Identifies the calling client (web/desktop + version + os) to the server. */
   identity?: ClientIdentity;
+  /** Per-file upload cap in bytes, resolved by the app shell from its build-time
+   *  config (web: `NEXT_PUBLIC_MAX_UPLOAD_BYTES`). Defaults to 100 MiB; values
+   *  above 4 GiB are clamped. Must match the API's `MULTICA_MAX_UPLOAD_BYTES`. */
+  maxUploadBytes?: number;
   /** Active locale, determined server-side (web) or at app boot (desktop). */
   locale: SupportedLocale;
   /** i18next resources, server-preloaded for the active locale. */

@@ -1,0 +1,93 @@
+name: Build images
+
+# Build the self-hosted backend + web images from a branch without cutting a
+# release. Used when a deployment needs a patched image (for example a fork
+# patch that is not upstream yet) and the official GHCR tag does not carry it.
+# The web image bakes NEXT_PUBLIC_MAX_UPLOAD_BYTES in at build time, so the
+# upload cap is an explicit input rather than a runtime env var.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to publish (e.g. do-246-rc1)"
+        required: true
+        default: "dev"
+      max_upload_bytes:
+        description: "Per-file upload cap baked into the web client (bytes)"
+        required: true
+        default: "1073741824"
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  backend:
+    name: backend (${{ inputs.tag }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/multica-backend:${{ inputs.tag }}
+          build-args: |
+            VERSION=${{ inputs.tag }}
+            COMMIT=${{ github.sha }}
+            DATE=${{ github.run_started_at }}
+
+  web:
+    name: web (${{ inputs.tag }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.web
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/multica-web:${{ inputs.tag }}
+          build-args: |
+            NEXT_PUBLIC_APP_VERSION=${{ inputs.tag }}
+            NEXT_PUBLIC_MAX_UPLOAD_BYTES=${{ inputs.max_upload_bytes }}
+
+      - name: Verify the baked upload cap
+        run: |
+          docker run --rm --entrypoint sh \
+            ghcr.io/${{ github.repository_owner }}/multica-web:${{ inputs.tag }} \
+            -c 'grep -q "${{ inputs.max_upload_bytes }}" apps/web/.next/static/chunks/*.js'

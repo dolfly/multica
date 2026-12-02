@@ -128,6 +128,7 @@ Lorsque `S3_BUCKET` n'est pas défini, Multica utilise le disque local.
 | Variable | Défaut | Description |
 |---|---|---|
 | `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | Taille maximale du contenu des aperçus texte et HTML, plafonnée à `16MiB`. Accepte un entier positif en octets ou `KB`/`KiB`, `MB`/`MiB` (unités binaires). Les valeurs valides supérieures à `16MiB` sont ramenées à `16MiB` ; les valeurs invalides utilisent la valeur par défaut. Une limite plus élevée peut ralentir l’aperçu dans le navigateur, notamment la coloration syntaxique et le rendu Markdown. Redémarrer l’API après modification. Les limites de téléversement et de téléchargement restent inchangées. |
+| `MULTICA_MAX_UPLOAD_BYTES` | `100MiB` | Taille maximale d'un fichier envoyé. Accepte un entier positif en octets ou `KB`/`KiB`, `MB`/`MiB`, `GB`/`GiB` (unités binaires). Les valeurs valides supérieures à `4GiB` sont ramenées à `4GiB` ; les valeurs invalides utilisent la valeur par défaut. Le client web lit la même valeur au moment du build via `NEXT_PUBLIC_MAX_UPLOAD_BYTES` : une image web préconstruite doit donc être reconstruite (voir `docker-compose.selfhost.build.yml`) avant qu'une nouvelle limite n'atteigne le navigateur. Redémarrer l'API après modification. Votre proxy inverse et votre CDN doivent autoriser la même taille de corps de requête. |
 
 ### S3 ou stockage compatible
 

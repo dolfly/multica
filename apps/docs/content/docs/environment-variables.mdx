@@ -128,6 +128,7 @@ When `S3_BUCKET` is unset, Multica uses local disk.
 | Variable | Default | Description |
 |---|---|---|
 | `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | Maximum body size for online text/HTML previews, up to `16MiB`. Accepts positive integer bytes or `KB`/`KiB`, `MB`/`MiB` (binary units). Valid values above `16MiB` are clamped to `16MiB`; invalid values use the default. Larger limits can slow browser previews, especially syntax highlighting and Markdown rendering. Restart the API after changing it. Upload and download limits are unchanged. |
+| `MULTICA_MAX_UPLOAD_BYTES` | `100MiB` | Maximum size of a single uploaded file. Accepts positive integer bytes or `KB`/`KiB`, `MB`/`MiB`, `GB`/`GiB` (binary units). Valid values above `4GiB` are clamped; invalid values use the default. The web client reads the same value at build time from `NEXT_PUBLIC_MAX_UPLOAD_BYTES`, so a prebuilt web image must be rebuilt (see `docker-compose.selfhost.build.yml`) before a new limit reaches the browser. Restart the API after changing it. Your reverse proxy and CDN must allow the same request body size. |
 
 ### S3 or compatible storage
 

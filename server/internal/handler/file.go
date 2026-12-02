@@ -408,14 +408,14 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 
 	workspaceID := h.resolveWorkspaceID(r)
 
-	err := parseUploadForm(w, r)
+	err := h.parseUploadForm(w, r)
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
 	}
 	if err != nil {
 		var sizeErr *http.MaxBytesError
 		if errors.As(err, &sizeErr) {
-			writeError(w, http.StatusRequestEntityTooLarge, "file exceeds the 100 MiB upload limit")
+			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("file exceeds the %s upload limit", formatUploadLimit(h.maxUploadSize())))
 		} else {
 			writeError(w, http.StatusBadRequest, "invalid multipart form")
 		}

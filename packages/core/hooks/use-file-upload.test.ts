@@ -96,7 +96,7 @@ describe("useFileUpload — markdownLink picks the durable URL with three-layer 
       act(async () => {
         await result.current.upload(huge);
       }),
-    ).rejects.toThrow(/100 MB/);
+    ).rejects.toThrow(/100 MiB/);
     expect(api.uploadFile as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
   });
 });
