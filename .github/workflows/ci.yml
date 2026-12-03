@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # `main` mirrors upstream; `dev` is the fork's integration / release branch
+    # (fork fix releases are cut from it), so both need CI on push.
+    branches: [main, dev]
   pull_request:
     branches: [main]
   schedule:
