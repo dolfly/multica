@@ -563,6 +563,23 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Point the Desktop publish target at this repository
+        # electron-builder derives the GitHub release owner/repo from
+        # apps/desktop/package.json, which upstream sets to multica-ai/multica.
+        # A fork cannot publish there (403), so retarget it at this checkout.
+        working-directory: apps/desktop
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.repository = {
+              type: "git",
+              url: "https://github.com/${{ github.repository }}.git",
+              directory: "apps/desktop",
+            };
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+          '
+
       - name: Package Desktop installers (${{ matrix.target }})
         working-directory: apps/desktop
         env:
@@ -577,11 +594,7 @@ jobs:
           # trust boundary. Set CSC_LINK in repo secrets to enable
           # Windows signing later.
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: >-
-          node scripts/package.mjs --${{ matrix.target }} --x64 --arm64 --publish always
-          -c.publish.provider=github
-          -c.publish.owner=${{ github.repository_owner }}
-          -c.publish.repo=${{ github.event.repository.name }}
+        run: node scripts/package.mjs --${{ matrix.target }} --x64 --arm64 --publish always
 
   promote:
     needs: [verify, desktop]
