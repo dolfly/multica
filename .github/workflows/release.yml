@@ -571,16 +571,17 @@ jobs:
         # would make `git describe --dirty` publish a `-dirty` version).
         working-directory: apps/desktop
         run: |
-          cat > "$RUNNER_TEMP/desktop-publish.json" <<'JSON'
-          {
-            "extends": "file:./electron-builder.yml",
-            "publish": {
-              "provider": "github",
-              "owner": "${{ github.repository_owner }}",
-              "repo": "${{ github.event.repository.name }}"
-            }
-          }
-          JSON
+          node -e '
+            const fs = require("fs");
+            const [owner, repo] = process.env.GITHUB_REPOSITORY.split("/");
+            fs.writeFileSync(
+              process.env.RUNNER_TEMP + "/desktop-publish.json",
+              JSON.stringify({
+                extends: "file:./electron-builder.yml",
+                publish: { provider: "github", owner, repo },
+              }, null, 2),
+            );
+          '
           cat "$RUNNER_TEMP/desktop-publish.json"
 
       - name: Package Desktop installers (${{ matrix.target }})
