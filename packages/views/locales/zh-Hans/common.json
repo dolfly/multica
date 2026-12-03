@@ -105,7 +105,7 @@
   },
   "infoflow_bind": {
     "page_title": "绑定你的如流账号",
-    "redeeming": "正在绑定账号…",
+    "redeeming": "正在绑定账号...",
     "needs_auth_description": "请先登录 Multica 完成绑定。链接中的 token 会把你的如流账号绑定到当前 Multica 用户，因此必须先登录。",
     "sign_in": "登录",
     "done_title": "绑定成功。",

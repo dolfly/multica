@@ -1385,6 +1385,18 @@
     "scan_error_rate_limited": "Muitas tentativas. Aguarde alguns minutos e tente novamente.",
     "byo_failed_toast": "Não foi possível conectar o bot do WeCom"
   },
+  "infoflow": {
+    "section_title": "InfoFlow",
+    "page_description": "Converse com agentes no InfoFlow (如流) ou use /issue para criar uma tarefa. O bot se conecta pelo próprio WebSocket, então nenhuma URL de callback pública é necessária.",
+    "byo_app_key_label": "App Key",
+    "byo_app_secret_label": "App Secret",
+    "byo_conflict_same_workspace": "Este app do InfoFlow já está conectado a outro Agent neste espaço de trabalho. Desconecte-o lá primeiro e depois conecte aqui.",
+    "byo_conflict_archived_agent": "Este app do InfoFlow está conectado a um Agent arquivado neste espaço de trabalho. Restaure esse Agent ou desconecte o app dele antes de conectar aqui.",
+    "byo_conflict_other_workspace": "Este app do InfoFlow já está conectado a outro espaço de trabalho do Multica. Desconecte-o lá antes de conectar aqui.",
+    "byo_install_failed": "Não foi possível conectar o bot do InfoFlow. Confira o App Key e o App Secret no console de administração do InfoFlow e tente novamente.",
+    "byo_install_rejected": "App Key ou App Secret ausente — preencha os dois campos do console de administração do InfoFlow.",
+    "byo_not_configured": "A integração do InfoFlow não está ativada neste servidor."
+  },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Converse com agentes no Telegram ou use /issue para criar uma tarefa.",
