@@ -26,13 +26,17 @@ When raising the security floor, update all Go workflows and the pinned
 Go builder image in `Dockerfile` together so shipped binaries also receive
 the fixes.
 
-## Fork fix releases (four-component tags)
+## Fork fix releases (`-fix.N` tags)
 
-Forks that mirror this repository (`dolfly/multica`) publish their own fixes
-without colliding with upstream tags by adding a fourth numeric component to the
-upstream release they are based on: upstream `v0.14.0` → fork `v0.14.0.1`, then
-`v0.14.0.2`, and so on. The fourth component is the fork's fix sequence; it is
-never reused and an already published tag is never moved.
+Forks that mirror this repository (`dolfly/multica`) publish their own fixes on
+top of an upstream release without colliding with upstream tags by appending a
+`-fix.N` prerelease identifier: upstream `v0.14.0` → fork `v0.14.0-fix.1`, then
+`v0.14.0-fix.2`, and so on. `N` is the fork's fix sequence; it is never reused
+and an already published tag is never moved.
+
+A fourth numeric component (`v0.14.0.1`) is deliberately not used: electron-builder
+and electron-updater require strict semver, so a four-part version fails the
+Desktop packaging step.
 
 Branch contract for such a fork:
 
@@ -40,22 +44,22 @@ Branch contract for such a fork:
 - `dev` is the integration and release branch: fork changes merge here and the
   release tag is cut from `dev`.
 
-What a four-component tag changes in the Release workflow:
+What a `-fix.N` tag changes in the Release workflow:
 
-| Job | `vX.Y.Z` | `vX.Y.Z.N` |
+| Job | `vX.Y.Z` | `vX.Y.Z-fix.N` |
 | --- | --- | --- |
 | `verify` (tests, govulncheck, tag validation) | runs | runs |
 | `release` (GoReleaser CLI archives + checksums) | runs | runs |
 | `docker-{backend,web,collab}-*` (GHCR images) | runs | runs |
 | `helm-chart` | upstream repo only | upstream repo only |
-| `desktop` (electron-builder installers) | runs | **skipped** |
+| `desktop` (electron-builder installers) | runs | runs |
 | `promote` (mark Latest) | stable tags | **skipped** |
 
-The `desktop` and `promote` jobs are skipped because electron-builder and
-electron-updater require strict three-component semver, and the promotion gate
-(`scripts/promote-release.mjs`) only accepts `vX.Y.Z`. A fork that needs Desktop
-artifacts must use a `-fix.N` suffix form (for example `v0.14.0-fix.1`) and
-revisit those two jobs.
+`promote` is skipped because the tag is a prerelease: `is_stable` is false, and
+`scripts/promote-release.mjs` only accepts `vX.Y.Z`. Installed stable Desktop
+clients therefore do not auto-update to a `-fix.N` release; the installers are
+published for manual download. A fork that needs auto-update must ship a stable
+three-component version instead.
 
 The Homebrew formula push stays upstream-only: forks run GoReleaser with
 `--skip=homebrew` because they have no `HOMEBREW_TAP_GITHUB_TOKEN` and must not
@@ -65,7 +69,7 @@ keep working from a fork release.
 
 Container images are always pushed to `ghcr.io/<repository_owner>/multica-*`, so
 a fork release publishes under its own owner. `latest` is only moved for stable
-tags, which includes four-component fix tags.
+tags, so a `-fix.N` release never claims `latest`.
 
 ## Emergency vulnerability-scan bypass
 
