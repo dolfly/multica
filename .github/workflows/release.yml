@@ -582,7 +582,6 @@ jobs:
               }, null, 2),
             );
           '
-          cat "$RUNNER_TEMP/desktop-publish.json"
 
       - name: Package Desktop installers (${{ matrix.target }})
         working-directory: apps/desktop
@@ -600,7 +599,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: >-
           node scripts/package.mjs --${{ matrix.target }} --x64 --arm64 --publish always
-          -c "$RUNNER_TEMP/desktop-publish.json"
+          -c "${{ runner.temp }}/desktop-publish.json"
 
   promote:
     needs: [verify, desktop]
