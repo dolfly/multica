@@ -564,21 +564,20 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Point the Desktop publish target at this repository
-        # electron-builder derives the GitHub release owner/repo from
-        # apps/desktop/package.json, which upstream sets to multica-ai/multica.
-        # A fork cannot publish there (403), so retarget it at this checkout.
+        # apps/desktop/electron-builder.yml pins the GitHub publish target to
+        # multica-ai/multica, so a fork's Desktop job fails with 403 while
+        # creating the release. Retarget it at this checkout before packaging.
         working-directory: apps/desktop
         run: |
           node -e '
             const fs = require("fs");
-            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            pkg.repository = {
-              type: "git",
-              url: "https://github.com/${{ github.repository }}.git",
-              directory: "apps/desktop",
-            };
-            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+            const file = "electron-builder.yml";
+            let body = fs.readFileSync(file, "utf8");
+            body = body.replace(/^(\s*owner:\s*).*$/m, `$1${{ github.repository_owner }}`);
+            body = body.replace(/^(\s*repo:\s*).*$/m, `$1${{ github.event.repository.name }}`);
+            fs.writeFileSync(file, body);
           '
+          grep -A3 '^publish:' electron-builder.yml
 
       - name: Package Desktop installers (${{ matrix.target }})
         working-directory: apps/desktop
