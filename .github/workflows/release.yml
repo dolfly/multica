@@ -5,7 +5,9 @@ on:
     tags:
       # GitHub Actions uses glob patterns here, not regex. Match versioned
       # tags broadly at the trigger layer, then enforce strict semver below.
+      # The fourth-component pattern covers fork fix releases (vX.Y.Z.N).
       - "v*.*.*"
+      - "v*.*.*.*"
       - "!v*-dirty*"
 
 permissions:
@@ -24,6 +26,9 @@ jobs:
     outputs:
       tag_name: ${{ steps.release_meta.outputs.tag_name }}
       is_stable: ${{ steps.release_meta.outputs.is_stable }}
+      # Four-component tags (vX.Y.Z.N) are fork fix releases; Desktop and
+      # Latest promotion require strict semver and skip them.
+      is_four_part: ${{ steps.release_meta.outputs.is_four_part }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -36,8 +41,11 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           echo "Triggered by tag: $tag"
-          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Release tags must look like vX.Y.Z or vX.Y.Z-suffix; got '$tag'."
+          # Upstream tags are three-part (vX.Y.Z). Fork fix releases add a
+          # fourth numeric component (vX.Y.Z.N) so a fork can ship fixes on top
+          # of an upstream release without colliding with upstream tags.
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tags must look like vX.Y.Z, vX.Y.Z.N or vX.Y.Z-suffix; got '$tag'."
             exit 1
           fi
           if [[ "$tag" == *-dirty* ]]; then
@@ -49,6 +57,13 @@ jobs:
             echo "is_stable=false" >> "$GITHUB_OUTPUT"
           else
             echo "is_stable=true" >> "$GITHUB_OUTPUT"
+          fi
+          # Four numeric components can't be represented by electron-builder /
+          # electron-updater (strict semver), so Desktop and promote skip them.
+          if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "is_four_part=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_four_part=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Setup Go
@@ -82,12 +97,12 @@ jobs:
 
   release:
     needs: verify
-    # Only run on the canonical upstream repo. Forks don't have the
-    # HOMEBREW_TAP_GITHUB_TOKEN secret and should not be publishing to
-    # `multica-ai/homebrew-tap` anyway. Without this guard, every fork's
-    # tag push fails this job (401 against the upstream tap), which makes
-    # downstream CI go red without affecting the actual artifact pipeline.
-    if: github.repository_owner == 'multica-ai'
+    # GoReleaser publishes the CLI archives (legacy + versioned names, plus
+    # checksums.txt) to the GitHub release in every repo, forks included, so
+    # `multica` installs keep working from a fork release. Only the canonical
+    # upstream repo has HOMEBREW_TAP_GITHUB_TOKEN and should push the formula to
+    # `multica-ai/homebrew-tap`; forks skip that pipe explicitly instead of
+    # failing the whole job with a 401 against the upstream tap.
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -111,7 +126,10 @@ jobs:
         uses: goreleaser/goreleaser-action@v6
         with:
           version: "~> v2"
-          args: release --clean
+          # GHA expressions return the last evaluated operand, so the whole
+          # argument list is selected here (a bare `''` would be falsy and fall
+          # through to the fork branch).
+          args: ${{ github.repository_owner == 'multica-ai' && 'release --clean' || 'release --clean --skip=homebrew' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
@@ -515,8 +533,12 @@ jobs:
   # Desktop continues to ship via the manual `release-desktop` skill so it
   # can be signed + notarized with Apple Developer credentials that are
   # not (yet) wired into CI.
+  # Four-component fork fix tags are not valid semver for electron-builder /
+  # electron-updater, so those releases ship server / web / collab images and
+  # CLI archives only.
   desktop:
-    needs: release
+    needs: [verify, release]
+    if: needs.verify.outputs.is_four_part != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -578,7 +600,7 @@ jobs:
 
   promote:
     needs: [verify, desktop]
-    if: needs.verify.outputs.is_stable == 'true'
+    if: needs.verify.outputs.is_stable == 'true' && needs.verify.outputs.is_four_part != 'true'
     uses: ./.github/workflows/promote-release.yml
     with:
       tag: ${{ needs.verify.outputs.tag_name }}

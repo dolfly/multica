@@ -26,6 +26,47 @@ When raising the security floor, update all Go workflows and the pinned
 Go builder image in `Dockerfile` together so shipped binaries also receive
 the fixes.
 
+## Fork fix releases (four-component tags)
+
+Forks that mirror this repository (`dolfly/multica`) publish their own fixes
+without colliding with upstream tags by adding a fourth numeric component to the
+upstream release they are based on: upstream `v0.14.0` → fork `v0.14.0.1`, then
+`v0.14.0.2`, and so on. The fourth component is the fork's fix sequence; it is
+never reused and an already published tag is never moved.
+
+Branch contract for such a fork:
+
+- `main` mirrors upstream `main` only. It never receives fork commits.
+- `dev` is the integration and release branch: fork changes merge here and the
+  release tag is cut from `dev`.
+
+What a four-component tag changes in the Release workflow:
+
+| Job | `vX.Y.Z` | `vX.Y.Z.N` |
+| --- | --- | --- |
+| `verify` (tests, govulncheck, tag validation) | runs | runs |
+| `release` (GoReleaser CLI archives + checksums) | runs | runs |
+| `docker-{backend,web,collab}-*` (GHCR images) | runs | runs |
+| `helm-chart` | upstream repo only | upstream repo only |
+| `desktop` (electron-builder installers) | runs | **skipped** |
+| `promote` (mark Latest) | stable tags | **skipped** |
+
+The `desktop` and `promote` jobs are skipped because electron-builder and
+electron-updater require strict three-component semver, and the promotion gate
+(`scripts/promote-release.mjs`) only accepts `vX.Y.Z`. A fork that needs Desktop
+artifacts must use a `-fix.N` suffix form (for example `v0.14.0-fix.1`) and
+revisit those two jobs.
+
+The Homebrew formula push stays upstream-only: forks run GoReleaser with
+`--skip=homebrew` because they have no `HOMEBREW_TAP_GITHUB_TOKEN` and must not
+publish to `multica-ai/homebrew-tap`. CLI archives and `checksums.txt` are still
+uploaded to the fork's own release, so `multica` installs and `multica update`
+keep working from a fork release.
+
+Container images are always pushed to `ghcr.io/<repository_owner>/multica-*`, so
+a fork release publishes under its own owner. `latest` is only moved for stable
+tags, which includes four-component fix tags.
+
 ## Emergency vulnerability-scan bypass
 
 Use the bypass only when `govulncheck` itself or its live vulnerability database
