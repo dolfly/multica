@@ -86,31 +86,58 @@ func (groupAddressingResolver) GroupAddressedToBot(_ context.Context, inst engin
 		// No AT / CMD node: the adapter's directive-prefix verdict stands.
 		return msg.AddressedToBot, "adapter_verdict"
 	}
-	robot := robotIdentityFromPlatform(inst.Platform)
-	switch {
-	case a.AtAll:
+	if a.AtAll {
 		// Explicit broadcast to the whole group: every robot is addressed.
 		return true, "at_all"
-	case len(a.AtAgentIDs) > 0 && robot.AgentID != 0:
+	}
+
+	robot := robotIdentityFromPlatform(inst.Platform)
+	// Judge EVERY namespace this installation can read, and let one hit settle
+	// it: a message that names me in any namespace is addressed to me, even
+	// when the same node names somebody else in another namespace ("@botA @botB"
+	// where I am @botB by uuap id and @botA by agent id). Only when every
+	// namespace I can judge names somebody else is the message chatter for
+	// another robot.
+	evaluated := 0
+	firstMiss := ""
+	if len(a.AtAgentIDs) > 0 && robot.AgentID != 0 {
+		evaluated++
 		if containsInt64(a.AtAgentIDs, robot.AgentID) {
 			return true, "at_agent_match"
 		}
-		return false, "at_agent_miss"
-	case len(a.AtUserIDs) > 0 && len(robot.UserIDs) > 0:
+		firstMiss = "at_agent_miss"
+	}
+	if len(a.AtUserIDs) > 0 && len(robot.UserIDs) > 0 {
+		evaluated++
 		if intersectsString(a.AtUserIDs, robot.UserIDs) {
 			return true, "at_user_match"
 		}
-		return false, "at_user_miss"
-	case a.TargetAgentID != 0 && robot.AgentID != 0:
+		if firstMiss == "" {
+			firstMiss = "at_user_miss"
+		}
+	}
+	if a.TargetAgentID != 0 && robot.AgentID != 0 {
+		evaluated++
 		if a.TargetAgentID == robot.AgentID {
 			return true, "command_target_match"
 		}
-		return false, "command_target_miss"
+		if firstMiss == "" {
+			firstMiss = "command_target_miss"
+		}
+	}
+	if evaluated > 0 {
+		// Every namespace this installation can judge names only others.
+		return false, firstMiss
+	}
+
+	// Nothing this installation can judge. A command node is an explicit
+	// instruction; a named node with unknown identity stays permissive (a row
+	// written before the identity probe existed must never lose a message that
+	// was meant for us); an empty node keeps the adapter's verdict.
+	switch {
 	case a.CommandName != "":
 		return true, "command"
-	case len(a.AtAgentIDs) > 0 || len(a.AtUserIDs) > 0:
-		// Named, but this installation's robot identity is unknown (a row
-		// written before the identity probe existed): permissive.
+	case len(a.AtAgentIDs) > 0 || len(a.AtUserIDs) > 0 || a.TargetAgentID != 0:
 		return true, "addressed_without_identity"
 	default:
 		return msg.AddressedToBot, "adapter_verdict"

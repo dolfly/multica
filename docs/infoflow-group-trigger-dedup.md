@@ -81,13 +81,19 @@ installation's robot:
 | --- | --- | --- |
 | `atall` | either | addressed (`at_all`) — explicit broadcast |
 | `atagentids` names this robot | yes | addressed (`at_agent_match`) |
-| `atagentids` names somebody else | yes | **dropped** (`at_agent_miss`) |
 | `atusers` names this robot | yes | addressed (`at_user_match`) |
-| `atusers` names somebody else | yes | **dropped** (`at_user_miss`) |
 | `CMD` targets this robot | yes | addressed (`command_target_match`) |
-| `CMD` targets somebody else | yes | **dropped** (`command_target_miss`) |
+| **any** judged namespace names only others | yes | **dropped** (`at_agent_miss` / `at_user_miss` / `command_target_miss`) |
 | named, identity unknown (row predates the probe) | no | addressed (`addressed_without_identity`) |
 | no addressing node | either | adapter verdict (`adapter_verdict`) |
+
+Every namespace the installation can judge is evaluated, and one hit settles
+it: a message that names me in *any* namespace is addressed to me, even when the
+same node names somebody else in another one (`@botA @botB`, where I am botB by
+uuap id and botA is another agent by agent id). A message is dropped only when
+**every** namespace this installation can judge names somebody else — the
+"only names others → drop" and "identity unknown → permissive" directions are
+tested explicitly.
 
 Unknown identity is deliberately permissive: a missing `robot` block must never
 turn into a dropped message that was meant for us.

@@ -2610,9 +2610,15 @@ func (f *statefulDedup) Release(context.Context, pgtype.UUID, string, pgtype.UUI
 
 // One message delivered N times produces exactly one run and one durable turn;
 // every redelivery is dropped as a duplicate before identity, session or media.
+//
+// The first (claimed) delivery resolves media on a detached goroutine, so the
+// media count is synchronized on the fake's started channel before it is
+// asserted: the expectation is exactly one resolution (the claimed delivery),
+// and redeliveries can never add another because they never reach that step.
 func TestRouter_SameMessageDeliveredNTimesProducesOneRun(t *testing.T) {
 	const deliveries = 5
 	h := newHarness(t)
+	h.media.started = make(chan struct{})
 	dedup := &statefulDedup{}
 	h.router.Register(channel.TypeFeishu, ResolverSet{
 		Installation: h.inst,
@@ -2651,8 +2657,13 @@ func TestRouter_SameMessageDeliveredNTimesProducesOneRun(t *testing.T) {
 	if drops != deliveries-1 {
 		t.Errorf("duplicate drops = %d, want %d", drops, deliveries-1)
 	}
-	if h.media.calls() != 0 {
-		t.Errorf("media resolutions = %d, want 0 (a duplicate resolves nothing)", h.media.calls())
+	select {
+	case <-h.media.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the claimed delivery never reached media resolution")
+	}
+	if got := h.media.calls(); got != 1 {
+		t.Errorf("media resolutions = %d, want 1 (only the claimed delivery resolves)", got)
 	}
 }
 

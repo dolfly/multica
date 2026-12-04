@@ -134,6 +134,32 @@ func TestGroupAddressingResolver(t *testing.T) {
 			wantReason: "at_user_miss",
 		},
 		{
+			// "@botA @botB" where I am botB by uuap id and botA is another
+			// agent: one hit in any namespace settles it.
+			name:       "mixed namespace names me by user id",
+			robot:      &robotIdentity{AgentID: 77, UserIDs: []string{"bot-77"}},
+			addressing: &groupAddressing{AtAgentIDs: []int64{12}, AtUserIDs: []string{"bot-77"}},
+			adapter:    true,
+			want:       true,
+			wantReason: "at_user_match",
+		},
+		{
+			name:       "mixed namespace names me by agent id",
+			robot:      &robotIdentity{AgentID: 77, UserIDs: []string{"bot-77"}},
+			addressing: &groupAddressing{AtAgentIDs: []int64{77}, AtUserIDs: []string{"u-human"}},
+			adapter:    true,
+			want:       true,
+			wantReason: "at_agent_match",
+		},
+		{
+			name:       "every judged namespace names only others",
+			robot:      &robotIdentity{AgentID: 77, UserIDs: []string{"bot-77"}},
+			addressing: &groupAddressing{AtAgentIDs: []int64{12}, AtUserIDs: []string{"u-human"}},
+			adapter:    true,
+			want:       false,
+			wantReason: "at_agent_miss",
+		},
+		{
 			name:       "command targets this robot",
 			robot:      &robotIdentity{AgentID: 77},
 			addressing: &groupAddressing{CommandName: "triage", TargetAgentID: 77},
