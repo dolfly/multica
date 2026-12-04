@@ -2261,8 +2261,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// InfoFlow integration. Listing is member-visible; install +
 				// revoke authorize the target agent's owner or a workspace
 				// owner/admin inside the handler (same split as DingTalk).
+				// RequireHumanActor matches the six other channel groups: an
+				// agent run must not enumerate or revoke a human's bot installs.
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
+					r.Use(handler.RequireHumanActor)
 					r.Get("/infoflow/installations", h.ListInfoFlowInstallations)
 					r.Delete("/infoflow/installations/{installationId}", h.RevokeInfoFlowInstallation)
 					r.Post("/infoflow/install/byo", h.RegisterInfoFlowBYO)
