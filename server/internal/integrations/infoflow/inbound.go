@@ -31,12 +31,41 @@ type rawEvent struct {
 	SenderID    string `json:"sender_id,omitempty"`
 	MessageType string `json:"message_type,omitempty"`
 	Text        string `json:"text,omitempty"`
+	// Addressing is the group message's addressing evidence (AT / CMD body
+	// nodes), persisted because the trigger decision is audited and because the
+	// identity-aware refinement in resolvers.go must not parse the platform
+	// payload a second time. Nil for a direct message, which is addressed by
+	// construction.
+	Addressing *groupAddressing `json:"addressing,omitempty"`
 	// Media is the downloadable half of the message, normalized at decode
 	// time. It is persisted rather than re-derived because the engine's
 	// MediaResolver contract requires HasMedia to be a pure in-memory check
 	// (it runs synchronously on the connector ACK path), and because the
 	// resolver must never have to parse the platform payload twice.
 	Media []mediaDescriptor `json:"media,omitempty"`
+}
+
+// groupAddressing is one group message's addressing evidence. InfoFlow's group
+// body is an ordered array of typed parts: an AT node names who was addressed
+// ("atusers" in the v37 contract; "atuserids" / "atagentids" in older senders)
+// and a CMD node names the agent a command targets. A robot subscribed to the
+// all-messages forward stream (eventtype=ALL_MESSAGE_FORWARD) receives every
+// group message with these nodes unchanged, so they are the only evidence the
+// adapter has that a message was meant for it — an InfoFlow event never names
+// the robot it was delivered to.
+type groupAddressing struct {
+	AtAll         bool     `json:"at_all,omitempty"`
+	AtUserIDs     []string `json:"at_user_ids,omitempty"`
+	AtAgentIDs    []int64  `json:"at_agent_ids,omitempty"`
+	TargetAgentID int64    `json:"target_agent_id,omitempty"`
+	CommandName   string   `json:"command_name,omitempty"`
+}
+
+// triggerVerdict is the adapter's group-addressing decision plus a short
+// machine-readable reason for the structured trigger log.
+type triggerVerdict struct {
+	Addressed bool
+	Reason    string
 }
 
 // mediaDescriptor is one artifact on an inbound message that the media
@@ -96,9 +125,17 @@ func (d mediaDescriptor) references() []string {
 // messages are NOT dropped: they reach the core as a placeholder line the
 // engine's media resolver replaces with attachments.
 func inboundFromEvent(appKey string, ev events.Event) (channel.InboundMessage, bool) {
+	msg, _, ok := inboundFromEventDetailed(appKey, ev)
+	return msg, ok
+}
+
+// inboundFromEventDetailed is inboundFromEvent plus the group-addressing
+// verdict, so the adapter can log why a group message was treated as addressed
+// without re-parsing the payload.
+func inboundFromEventDetailed(appKey string, ev events.Event) (channel.InboundMessage, triggerVerdict, bool) {
 	payload := ev.Payload()
 	if len(payload) == 0 {
-		return channel.InboundMessage{}, false
+		return channel.InboundMessage{}, triggerVerdict{}, false
 	}
 	chatType := channel.ChatTypeP2P
 	if ev.ChatType == events.ChatGroup {
@@ -117,10 +154,10 @@ func inboundFromEvent(appKey string, ev events.Event) (channel.InboundMessage, b
 		}
 	}
 	if senderID == "" || messageID == "" {
-		return channel.InboundMessage{}, false
+		return channel.InboundMessage{}, triggerVerdict{}, false
 	}
 	if chatType == channel.ChatTypeGroup && rawChatID == "" {
-		return channel.InboundMessage{}, false
+		return channel.InboundMessage{}, triggerVerdict{}, false
 	}
 
 	msgType := normalizeMsgType(ev.MessageType)
@@ -138,7 +175,18 @@ func inboundFromEvent(appKey string, ev events.Event) (channel.InboundMessage, b
 		}
 	}
 	if text == "" {
-		return channel.InboundMessage{}, false
+		return channel.InboundMessage{}, triggerVerdict{}, false
+	}
+
+	// Trigger gate. A direct message is addressed by construction. A group
+	// message is addressed only when its body carries an explicit addressing
+	// node (AT / CMD) or the member used an in-chat directive; everything else
+	// is idle group chatter that must not reach identity, a session or a run.
+	var addressing *groupAddressing
+	verdict := triggerVerdict{Addressed: true, Reason: "private"}
+	if chatType == channel.ChatTypeGroup {
+		addressing = extractGroupAddressing(payload)
+		verdict = groupTriggerVerdict(addressing, text)
 	}
 
 	raw := rawEvent{
@@ -149,25 +197,136 @@ func inboundFromEvent(appKey string, ev events.Event) (channel.InboundMessage, b
 		SenderID:    senderID,
 		MessageType: string(msgType),
 		Text:        text,
+		Addressing:  addressing,
 		Media:       media,
 	}
 	encoded, err := json.Marshal(raw)
 	if err != nil {
-		return channel.InboundMessage{}, false
+		return channel.InboundMessage{}, triggerVerdict{}, false
 	}
 
 	return channel.InboundMessage{
 		EventID: messageID,
-		// InfoFlow routes group messages only to the robot they address, so every
-		// delivered group message is addressed by construction.
-		AddressedToBot: true,
+		// NOT "every delivered group message is addressed": InfoFlow's
+		// all-messages forward stream delivers the whole group to every robot.
+		// The verdict comes from the message's own addressing nodes; the engine
+		// drops a false verdict before identity, a session or a run.
+		AddressedToBot: verdict.Addressed,
 		MessageID:      messageID,
 		Source:         channel.Source{ChannelType: TypeInfoFlow, ChatID: raw.ChatID, ChatType: chatType, SenderID: senderID},
 		Type:           msgType,
 		Text:           text,
 		CommandText:    text,
 		Raw:            encoded,
-	}, true
+	}, verdict, true
+}
+
+// groupTriggerVerdict decides whether a group message is addressed to the bot
+// from the payload alone. It is deliberately permissive about WHO was named:
+// an InfoFlow event does not say which robot received it, so the
+// identity-aware refinement (resolvers.go, engine.GroupAddressing) narrows a
+// named AT / CMD down to this installation's own robot when that identity is
+// known.
+func groupTriggerVerdict(a *groupAddressing, text string) triggerVerdict {
+	if a == nil {
+		if hasExplicitTriggerPrefix(text) {
+			return triggerVerdict{Addressed: true, Reason: "trigger_prefix"}
+		}
+		return triggerVerdict{Addressed: false, Reason: "not_addressed"}
+	}
+	switch {
+	case a.AtAll:
+		return triggerVerdict{Addressed: true, Reason: "at_all"}
+	case len(a.AtUserIDs) > 0:
+		return triggerVerdict{Addressed: true, Reason: "at_user"}
+	case len(a.AtAgentIDs) > 0:
+		return triggerVerdict{Addressed: true, Reason: "at_agent"}
+	case a.TargetAgentID != 0:
+		return triggerVerdict{Addressed: true, Reason: "command_target"}
+	case a.CommandName != "":
+		return triggerVerdict{Addressed: true, Reason: "command"}
+	default:
+		if hasExplicitTriggerPrefix(text) {
+			return triggerVerdict{Addressed: true, Reason: "trigger_prefix"}
+		}
+		return triggerVerdict{Addressed: false, Reason: "not_addressed"}
+	}
+}
+
+// triggerPrefixes are the in-chat directives a group member can use without
+// @-mentioning the robot. They mirror the engine's control / issue commands;
+// the engine still parses the body, this only gates whether it is reached.
+var triggerPrefixes = []string{"/help", "/new", "/clear", "/issue"}
+
+// hasExplicitTriggerPrefix reports whether the first non-blank line starts with
+// one of the trigger directives. The token must end at a separator, so
+// "/newspaper" is ordinary chatter.
+func hasExplicitTriggerPrefix(text string) bool {
+	trimmed := strings.TrimLeft(text, " \t\r\n")
+	for _, prefix := range triggerPrefixes {
+		rest := strings.TrimPrefix(trimmed, prefix)
+		if rest == trimmed {
+			continue
+		}
+		if rest == "" || rest[0] == ' ' || rest[0] == '\t' || rest[0] == '\r' || rest[0] == '\n' {
+			return true
+		}
+	}
+	return false
+}
+
+// extractGroupAddressing reads the addressing nodes off a group message body.
+// It returns nil when the body carries none, which is the common case: a
+// message forwarded to every robot in the group is idle chatter unless a node
+// names somebody. Both the documented v37 shape ("atusers") and the older
+// "atuserids" / "atagentids" spellings are accepted, as is the legacy
+// message.header.extra.at form, because the transport is protocol-open and the
+// provider's own senders disagree on the key.
+func extractGroupAddressing(payload map[string]any) *groupAddressing {
+	message, ok := payload["message"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	out := &groupAddressing{}
+	found := false
+	if parts, ok := message["body"].([]any); ok {
+		for _, item := range parts {
+			part, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			switch strings.ToUpper(firstString(part, "type", "Type")) {
+			case "AT":
+				found = true
+				if atAll, ok := part["atall"].(bool); ok && atAll {
+					out.AtAll = true
+				}
+				out.AtUserIDs = appendUniqueStrings(out.AtUserIDs, firstStringSlice(part, "atusers", "atuserids", "atUserIds", "atUserIDs")...)
+				out.AtAgentIDs = appendUniqueInt64(out.AtAgentIDs, firstInt64Slice(part, "atagentids", "atAgentIds", "atAgentIDs")...)
+			case "CMD":
+				found = true
+				out.CommandName = firstNonEmpty(out.CommandName, firstString(part, "commandname", "commandName"))
+				if target := firstInt64(part, "targetAgentId", "targetAgentID", "targetagentid"); target != 0 {
+					out.TargetAgentID = target
+				}
+			}
+		}
+	}
+	if header := firstMap(message, "header"); header != nil {
+		if extra := firstMap(header, "extra"); extra != nil {
+			if at, ok := extra["at"].(map[string]any); ok {
+				found = true
+				if atAll, ok := at["atAll"].(bool); ok && atAll {
+					out.AtAll = true
+				}
+				out.AtUserIDs = appendUniqueStrings(out.AtUserIDs, firstStringSlice(at, "atUserIds", "atuserids", "atusers")...)
+			}
+		}
+	}
+	if !found {
+		return nil
+	}
+	return out
 }
 
 // extractText flattens the platform's message body into agent-readable text.
@@ -442,6 +601,107 @@ func firstMap(payload map[string]any, path ...string) map[string]any {
 		current = next
 	}
 	return current
+}
+
+// firstStringSlice returns the first key whose value is a string array (or a
+// single string), accepting both []any (the SDK's decoder setting) and
+// []string.
+func firstStringSlice(payload map[string]any, keys ...string) []string {
+	for _, key := range keys {
+		v, ok := payload[key]
+		if !ok {
+			continue
+		}
+		switch items := v.(type) {
+		case []any:
+			out := make([]string, 0, len(items))
+			for _, item := range items {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+					out = append(out, s)
+				}
+			}
+			if len(out) > 0 {
+				return out
+			}
+		case []string:
+			if len(items) > 0 {
+				return items
+			}
+		case string:
+			if strings.TrimSpace(items) != "" {
+				return []string{items}
+			}
+		}
+	}
+	return nil
+}
+
+// firstInt64Slice is firstStringSlice for numeric arrays.
+func firstInt64Slice(payload map[string]any, keys ...string) []int64 {
+	for _, key := range keys {
+		v, ok := payload[key]
+		if !ok {
+			continue
+		}
+		switch items := v.(type) {
+		case []any:
+			out := make([]int64, 0, len(items))
+			for _, item := range items {
+				switch n := item.(type) {
+				case json.Number:
+					if i, err := n.Int64(); err == nil {
+						out = append(out, i)
+					}
+				case float64:
+					out = append(out, int64(n))
+				case string:
+					if i, err := strconv.ParseInt(strings.TrimSpace(n), 10, 64); err == nil {
+						out = append(out, i)
+					}
+				}
+			}
+			if len(out) > 0 {
+				return out
+			}
+		case []int64:
+			if len(items) > 0 {
+				return items
+			}
+		}
+	}
+	return nil
+}
+
+// appendUniqueStrings appends values that are not already present.
+func appendUniqueStrings(dst []string, values ...string) []string {
+	seen := make(map[string]bool, len(dst)+len(values))
+	for _, v := range dst {
+		seen[v] = true
+	}
+	for _, v := range values {
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		dst = append(dst, v)
+	}
+	return dst
+}
+
+// appendUniqueInt64 is appendUniqueStrings for numeric ids.
+func appendUniqueInt64(dst []int64, values ...int64) []int64 {
+	seen := make(map[int64]bool, len(dst)+len(values))
+	for _, v := range dst {
+		seen[v] = true
+	}
+	for _, v := range values {
+		if v == 0 || seen[v] {
+			continue
+		}
+		seen[v] = true
+		dst = append(dst, v)
+	}
+	return dst
 }
 
 // firstInt64 returns the first numeric value among keys, accepting both

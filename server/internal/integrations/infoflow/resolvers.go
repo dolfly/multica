@@ -54,8 +54,127 @@ func NewInfoFlowResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.O
 		Media:        media,
 		Audit:        &auditor{q: q},
 		Replier:      replier,
+		Addressing:   groupAddressingResolver{},
 		OriginType:   "infoflow_chat",
 	}
+}
+
+// ---- group addressing ----
+
+// groupAddressingResolver narrows the adapter's payload-level trigger verdict
+// with the installation's own robot identity.
+//
+// InfoFlow delivers every group message to every robot that subscribed to the
+// all-messages forward stream, and the event never says which robot it reached.
+// The message body does: an AT node names the addressed users / agents and a CMD
+// node names the target agent. When the installation knows its own ids (learned
+// at install time, see installConfig.Robot) a named node that does not include
+// this robot is idle chatter for somebody else and must be dropped; when it does
+// not, the gate stays permissive rather than risk dropping a message that was
+// meant for us.
+type groupAddressingResolver struct{}
+
+func (groupAddressingResolver) GroupAddressedToBot(_ context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage) (bool, string) {
+	raw, err := decodeRawEvent(msg)
+	if err != nil {
+		// The installation resolver already refused an undecodable envelope;
+		// reaching here means the blob changed under us, so stay permissive.
+		return msg.AddressedToBot, "invalid_envelope"
+	}
+	a := raw.Addressing
+	if a == nil {
+		// No AT / CMD node: the adapter's directive-prefix verdict stands.
+		return msg.AddressedToBot, "adapter_verdict"
+	}
+	if a.AtAll {
+		// Explicit broadcast to the whole group: every robot is addressed.
+		return true, "at_all"
+	}
+
+	robot := robotIdentityFromPlatform(inst.Platform)
+	// Judge EVERY namespace this installation can read, and let one hit settle
+	// it: a message that names me in any namespace is addressed to me, even
+	// when the same node names somebody else in another namespace ("@botA @botB"
+	// where I am @botB by uuap id and @botA by agent id). Only when every
+	// namespace I can judge names somebody else is the message chatter for
+	// another robot.
+	evaluated := 0
+	firstMiss := ""
+	if len(a.AtAgentIDs) > 0 && robot.AgentID != 0 {
+		evaluated++
+		if containsInt64(a.AtAgentIDs, robot.AgentID) {
+			return true, "at_agent_match"
+		}
+		firstMiss = "at_agent_miss"
+	}
+	if len(a.AtUserIDs) > 0 && len(robot.UserIDs) > 0 {
+		evaluated++
+		if intersectsString(a.AtUserIDs, robot.UserIDs) {
+			return true, "at_user_match"
+		}
+		if firstMiss == "" {
+			firstMiss = "at_user_miss"
+		}
+	}
+	if a.TargetAgentID != 0 && robot.AgentID != 0 {
+		evaluated++
+		if a.TargetAgentID == robot.AgentID {
+			return true, "command_target_match"
+		}
+		if firstMiss == "" {
+			firstMiss = "command_target_miss"
+		}
+	}
+	if evaluated > 0 {
+		// Every namespace this installation can judge names only others.
+		return false, firstMiss
+	}
+
+	// Nothing this installation can judge. A command node is an explicit
+	// instruction; a named node with unknown identity stays permissive (a row
+	// written before the identity probe existed must never lose a message that
+	// was meant for us); an empty node keeps the adapter's verdict.
+	switch {
+	case a.CommandName != "":
+		return true, "command"
+	case len(a.AtAgentIDs) > 0 || len(a.AtUserIDs) > 0 || a.TargetAgentID != 0:
+		return true, "addressed_without_identity"
+	default:
+		return msg.AddressedToBot, "adapter_verdict"
+	}
+}
+
+// robotIdentityFromPlatform reads the installation row the installation
+// resolver attached to the message. A set that does not carry the concrete row
+// leaves the identity unknown.
+func robotIdentityFromPlatform(platform any) robotIdentity {
+	inst, ok := platform.(db.ChannelInstallation)
+	if !ok {
+		return robotIdentity{}
+	}
+	return robotIdentityFromConfig(inst.Config)
+}
+
+func containsInt64(values []int64, want int64) bool {
+	for _, v := range values {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func intersectsString(left, right []string) bool {
+	set := make(map[string]bool, len(right))
+	for _, v := range right {
+		set[v] = true
+	}
+	for _, v := range left {
+		if set[v] {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- installation routing ----

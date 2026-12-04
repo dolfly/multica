@@ -449,9 +449,27 @@ type TypingNotifier interface {
 	OnSettled(ctx context.Context, sessionID pgtype.UUID, scope TypingSettlement)
 }
 
+// GroupAddressing is an optional ResolverSet capability for platforms whose
+// transport delivers EVERY group message to EVERY robot (InfoFlow's
+// all-messages forward stream). Such an adapter can read the message's
+// addressing nodes but cannot tell which robot the event was delivered to —
+// only the installation row knows that — so the adapter's AddressedToBot flag
+// is a first-pass verdict and this interface gets the final say.
+//
+// A ResolverSet that does not implement it keeps the adapter's flag unchanged,
+// which is what every platform whose transport only delivers addressed
+// messages wants.
+type GroupAddressing interface {
+	// GroupAddressedToBot reports whether this group message is addressed to
+	// the installation's own robot, plus a short machine-readable reason for
+	// the audit log. It runs before identity resolution and must not write.
+	GroupAddressedToBot(ctx context.Context, inst ResolvedInstallation, msg channel.InboundMessage) (addressed bool, reason string)
+}
+
 // ResolverSet is the per-platform bundle the Router runs the pipeline through.
 // Installation/Identity/Dedup/Session/Audit are required; Replier/Typing are
-// optional. OriginType is the issue.origin_type label written for /issue
+// optional. Addressing is optional too: nil means "trust the adapter's
+// AddressedToBot". OriginType is the issue.origin_type label written for /issue
 // commands from this channel (Feishu: "lark_chat").
 type ResolverSet struct {
 	Installation InstallationResolver
@@ -462,7 +480,9 @@ type ResolverSet struct {
 	Audit        Auditor
 	Replier      OutboundReplier
 	Typing       TypingNotifier
-	OriginType   string
+	// Addressing is optional; nil means "trust the adapter's AddressedToBot".
+	Addressing GroupAddressing
+	OriginType string
 }
 
 // IssueCreator is the narrow subset of service.IssueService the Router needs
