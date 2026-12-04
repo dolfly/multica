@@ -98,6 +98,7 @@ type fakeBinder struct {
 	lastAppend   AppendParams
 	lastBind     BindMediaParams
 	pendingFresh int
+	appendCount  int
 	pendingErr   error
 	ensureHook   func()
 	ensureCalls  int
@@ -144,6 +145,7 @@ func (f *fakeBinder) MarkPendingFresh(_ context.Context, _ pgtype.UUID, _ string
 }
 func (f *fakeBinder) AppendMessage(_ context.Context, p AppendParams) (AppendResult, error) {
 	f.mu.Lock()
+	f.appendCount++
 	delay := f.appendDelay
 	f.lastAppend = p
 	res, err := f.appendResult, f.appendErr
@@ -2459,4 +2461,203 @@ func TestRouter_MediaDeadlineStartsBeforeAppend(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("resolver did not run")
 	}
+}
+
+// fakeAddressing is a platform that delivers every group message to every robot
+// and therefore refines the adapter's verdict with the installation's own
+// identity (InfoFlow's all-messages forward stream).
+type fakeAddressing struct {
+	addressed bool
+	reason    string
+	calls     int
+}
+
+func (f *fakeAddressing) GroupAddressedToBot(_ context.Context, _ ResolvedInstallation, _ channel.InboundMessage) (bool, string) {
+	f.calls++
+	return f.addressed, f.reason
+}
+
+// A set that implements GroupAddressing gets the final say: the adapter's
+// AddressedToBot flag is only a first pass.
+func TestRouter_GroupAddressingHookOverridesAdapterVerdict(t *testing.T) {
+	h := newHarness(t)
+	addressing := &fakeAddressing{addressed: false, reason: "at_agent_miss"}
+	h.router.Register(channel.TypeFeishu, ResolverSet{
+		Installation: h.inst,
+		Identity:     h.ident,
+		Dedup:        h.dedup,
+		Session:      h.binder,
+		Audit:        h.audit,
+		Replier:      h.replier,
+		Typing:       h.typing,
+		Media:        h.media,
+		Addressing:   addressing,
+		OriginType:   "lark_chat",
+	})
+
+	msg := p2pMessage(t)
+	msg.Source.ChatType = channel.ChatTypeGroup
+	// The adapter said "addressed"; the platform's identity-aware refinement
+	// says the AT node named the other robot in the group.
+	msg.AddressedToBot = true
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r, _ := h.audit.last(); r != DropReasonNotAddressedInGroup {
+		t.Fatalf("audit = %q, want not_addressed_in_group", r)
+	}
+	if addressing.calls != 1 {
+		t.Errorf("GroupAddressedToBot calls = %d, want 1", addressing.calls)
+	}
+	if h.dedup.marks() != 1 {
+		t.Errorf("marks = %d, want 1 (the drop is final for this message)", h.dedup.marks())
+	}
+	if h.tasks.calls() != 0 {
+		t.Error("a message the platform did not address must not create a run")
+	}
+	if h.binder.ensureCalls != 0 {
+		t.Error("a message the platform did not address must not touch a session")
+	}
+}
+
+// The hook can also turn an adapter drop into an ingest (a platform whose
+// transport withholds messages the adapter cannot see as addressed).
+func TestRouter_GroupAddressingHookCanIngestWhatAdapterDropped(t *testing.T) {
+	h := newHarness(t)
+	addressing := &fakeAddressing{addressed: true, reason: "at_all"}
+	h.router.Register(channel.TypeFeishu, ResolverSet{
+		Installation: h.inst,
+		Identity:     h.ident,
+		Dedup:        h.dedup,
+		Session:      h.binder,
+		Audit:        h.audit,
+		Replier:      h.replier,
+		Typing:       h.typing,
+		Media:        h.media,
+		Addressing:   addressing,
+		OriginType:   "lark_chat",
+	})
+
+	msg := p2pMessage(t)
+	msg.Source.ChatType = channel.ChatTypeGroup
+	msg.AddressedToBot = false
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, ok := h.audit.last(); ok {
+		t.Fatalf("audit = %q, want no drop", h.audit.drops[0])
+	}
+	if h.tasks.calls() != 1 {
+		t.Errorf("run triggers = %d, want 1", h.tasks.calls())
+	}
+}
+
+// Without the hook the adapter's flag is the verdict (unchanged behavior).
+func TestRouter_NoAddressingHook_TrustsAdapterVerdict(t *testing.T) {
+	h := newHarness(t)
+	msg := p2pMessage(t)
+	msg.Source.ChatType = channel.ChatTypeGroup
+	msg.AddressedToBot = true
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, ok := h.audit.last(); ok {
+		t.Fatalf("audit = %q, want no drop", h.audit.drops[0])
+	}
+	if h.tasks.calls() != 1 {
+		t.Errorf("run triggers = %d, want 1", h.tasks.calls())
+	}
+}
+
+// statefulDedup claims the first delivery of a message and reports every later
+// delivery as a duplicate, which is what the (installation_id, message_id)
+// channel_inbound_message_dedup row does across redeliveries.
+type statefulDedup struct {
+	mu       sync.Mutex
+	claimed  map[string]bool
+	claims   int
+	marks    int
+	releases int
+}
+
+func (f *statefulDedup) Claim(_ context.Context, _ pgtype.UUID, messageID string) (pgtype.UUID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.claims++
+	if f.claimed == nil {
+		f.claimed = map[string]bool{}
+	}
+	if f.claimed[messageID] {
+		return pgtype.UUID{}, ErrDuplicate
+	}
+	f.claimed[messageID] = true
+	return uid(55), nil
+}
+
+func (f *statefulDedup) Mark(context.Context, pgtype.UUID, string, pgtype.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.marks++
+	return nil
+}
+
+func (f *statefulDedup) Release(context.Context, pgtype.UUID, string, pgtype.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.releases++
+	return nil
+}
+
+// One message delivered N times produces exactly one run and one durable turn;
+// every redelivery is dropped as a duplicate before identity, session or media.
+func TestRouter_SameMessageDeliveredNTimesProducesOneRun(t *testing.T) {
+	const deliveries = 5
+	h := newHarness(t)
+	dedup := &statefulDedup{}
+	h.router.Register(channel.TypeFeishu, ResolverSet{
+		Installation: h.inst,
+		Identity:     h.ident,
+		Dedup:        dedup,
+		Session:      h.binder,
+		Audit:        h.audit,
+		Replier:      h.replier,
+		Typing:       h.typing,
+		Media:        h.media,
+		OriginType:   "lark_chat",
+	})
+
+	msg := p2pMessage(t)
+	for i := 0; i < deliveries; i++ {
+		if err := h.router.Handle(context.Background(), msg); err != nil {
+			t.Fatalf("delivery %d: unexpected error: %v", i, err)
+		}
+	}
+
+	if dedup.claims != deliveries {
+		t.Errorf("claims = %d, want %d (one per delivery)", dedup.claims, deliveries)
+	}
+	if h.tasks.calls() != 1 {
+		t.Errorf("run triggers = %d, want 1", h.tasks.calls())
+	}
+	if h.binder.appendCalls() != 1 {
+		t.Errorf("appended turns = %d, want 1", h.binder.appendCalls())
+	}
+	drops := 0
+	for _, r := range h.audit.drops {
+		if r == DropReasonDuplicate {
+			drops++
+		}
+	}
+	if drops != deliveries-1 {
+		t.Errorf("duplicate drops = %d, want %d", drops, deliveries-1)
+	}
+	if h.media.calls() != 0 {
+		t.Errorf("media resolutions = %d, want 0 (a duplicate resolves nothing)", h.media.calls())
+	}
+}
+
+func (f *fakeBinder) appendCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.appendCount
 }

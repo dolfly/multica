@@ -54,8 +54,100 @@ func NewInfoFlowResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.O
 		Media:        media,
 		Audit:        &auditor{q: q},
 		Replier:      replier,
+		Addressing:   groupAddressingResolver{},
 		OriginType:   "infoflow_chat",
 	}
+}
+
+// ---- group addressing ----
+
+// groupAddressingResolver narrows the adapter's payload-level trigger verdict
+// with the installation's own robot identity.
+//
+// InfoFlow delivers every group message to every robot that subscribed to the
+// all-messages forward stream, and the event never says which robot it reached.
+// The message body does: an AT node names the addressed users / agents and a CMD
+// node names the target agent. When the installation knows its own ids (learned
+// at install time, see installConfig.Robot) a named node that does not include
+// this robot is idle chatter for somebody else and must be dropped; when it does
+// not, the gate stays permissive rather than risk dropping a message that was
+// meant for us.
+type groupAddressingResolver struct{}
+
+func (groupAddressingResolver) GroupAddressedToBot(_ context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage) (bool, string) {
+	raw, err := decodeRawEvent(msg)
+	if err != nil {
+		// The installation resolver already refused an undecodable envelope;
+		// reaching here means the blob changed under us, so stay permissive.
+		return msg.AddressedToBot, "invalid_envelope"
+	}
+	a := raw.Addressing
+	if a == nil {
+		// No AT / CMD node: the adapter's directive-prefix verdict stands.
+		return msg.AddressedToBot, "adapter_verdict"
+	}
+	robot := robotIdentityFromPlatform(inst.Platform)
+	switch {
+	case a.AtAll:
+		// Explicit broadcast to the whole group: every robot is addressed.
+		return true, "at_all"
+	case len(a.AtAgentIDs) > 0 && robot.AgentID != 0:
+		if containsInt64(a.AtAgentIDs, robot.AgentID) {
+			return true, "at_agent_match"
+		}
+		return false, "at_agent_miss"
+	case len(a.AtUserIDs) > 0 && len(robot.UserIDs) > 0:
+		if intersectsString(a.AtUserIDs, robot.UserIDs) {
+			return true, "at_user_match"
+		}
+		return false, "at_user_miss"
+	case a.TargetAgentID != 0 && robot.AgentID != 0:
+		if a.TargetAgentID == robot.AgentID {
+			return true, "command_target_match"
+		}
+		return false, "command_target_miss"
+	case a.CommandName != "":
+		return true, "command"
+	case len(a.AtAgentIDs) > 0 || len(a.AtUserIDs) > 0:
+		// Named, but this installation's robot identity is unknown (a row
+		// written before the identity probe existed): permissive.
+		return true, "addressed_without_identity"
+	default:
+		return msg.AddressedToBot, "adapter_verdict"
+	}
+}
+
+// robotIdentityFromPlatform reads the installation row the installation
+// resolver attached to the message. A set that does not carry the concrete row
+// leaves the identity unknown.
+func robotIdentityFromPlatform(platform any) robotIdentity {
+	inst, ok := platform.(db.ChannelInstallation)
+	if !ok {
+		return robotIdentity{}
+	}
+	return robotIdentityFromConfig(inst.Config)
+}
+
+func containsInt64(values []int64, want int64) bool {
+	for _, v := range values {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func intersectsString(left, right []string) bool {
+	set := make(map[string]bool, len(right))
+	for _, v := range right {
+		set[v] = true
+	}
+	for _, v := range left {
+		if set[v] {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- installation routing ----

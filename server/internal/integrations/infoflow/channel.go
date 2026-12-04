@@ -118,15 +118,38 @@ func (c *infoflowChannel) Connect(ctx context.Context) error {
 
 // onEvent normalizes one SDK event and hands it to the engine. Non-message
 // lifecycle frames and unroutable events are dropped quietly.
+//
+// Every group message gets one structured trigger line (channel, message_id,
+// bot_id, chat_id, decision, reason) BEFORE the engine runs, so the group-noise
+// the platform forwards to this robot is countable from the log alone; the
+// engine's own drop line is the authoritative final decision.
 func (c *infoflowChannel) onEvent(ctx context.Context, ev events.Event) error {
-	in, ok := inboundFromEvent(c.appKey, ev)
+	in, verdict, ok := inboundFromEventDetailed(c.appKey, ev)
 	if !ok {
 		return nil
+	}
+	if in.Source.ChatType == channel.ChatTypeGroup {
+		c.logger.Info("infoflow inbound trigger decision",
+			"channel", string(TypeInfoFlow),
+			"message_id", in.MessageID,
+			"bot_id", c.appKey,
+			"chat_id", in.Source.ChatID,
+			"decision", triggerDecisionLabel(verdict.Addressed),
+			"reason", verdict.Reason,
+		)
 	}
 	if err := c.handler(ctx, in); err != nil {
 		return fmt.Errorf("infoflow: handle inbound: %w", err)
 	}
 	return nil
+}
+
+// triggerDecisionLabel renders the adapter's verdict for the trigger log.
+func triggerDecisionLabel(addressed bool) string {
+	if addressed {
+		return "trigger"
+	}
+	return "drop"
 }
 
 // Send posts a direct reply into out.ChatID with this installation's robot. It

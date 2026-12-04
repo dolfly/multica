@@ -19,7 +19,7 @@
 //     the single shared channel.InboundHandler the Supervisor injects into
 //     every Channel: it routes by ChannelType to that platform's registered
 //     ResolverSet and runs the same ordered pipeline for every platform
-//     (installation route → two-phase dedup → group @bot filter → identity +
+//     (installation route → two-phase dedup → group addressing filter → identity +
 //     membership → ensure session → append+mark → /issue → debounced run),
 //     then drives the detached OutboundReplier + typing indicator.
 //

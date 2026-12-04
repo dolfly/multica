@@ -25,7 +25,7 @@ import (
 // Channel: a Channel translates its platform payload into a
 // channel.InboundMessage and calls Handle, which routes by ChannelType to that
 // platform's registered resolver set and runs the same ordered pipeline for
-// every platform — installation route → two-phase dedup → group @bot filter →
+// every platform — installation route → two-phase dedup → group addressing filter →
 // identity + membership → invoke permission → ensure session → append+mark → /issue → durable
 // debounced run trigger + detached media binding — then drives the detached
 // outbound replier + typing indicator.
@@ -364,10 +364,18 @@ const (
 // processClaimed runs the post-dedup pipeline. Mirrors
 // lark.Dispatcher.processClaimed; see its boundary contract per step.
 func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channel.InboundMessage, inst ResolvedInstallation, claimToken pgtype.UUID, bareFresh, startChat bool) (Result, dedupFinalize, error) {
-	// 3. Group-mention filter (group chats only), before identity so an
-	//    unbound user's idle group chatter never spams a binding card.
-	if msg.Source.ChatType == channel.ChatTypeGroup && !msg.AddressedToBot {
-		return r.drop(ctx, set, msg, inst.ID, DropReasonNotAddressedInGroup), finalizeMark, nil
+	// 3. Group-addressing filter (group chats only), before identity so an
+	//    unbound user's idle group chatter never spams a binding card. A set
+	//    that implements GroupAddressing refines the adapter's verdict with
+	//    the installation's own robot identity (InfoFlow delivers every group
+	//    message to every robot, so "addressed" means "named me").
+	if msg.Source.ChatType == channel.ChatTypeGroup {
+		addressed, reason := r.groupAddressed(ctx, set, inst, msg)
+		if !addressed {
+			return r.drop(ctx, set, msg, inst.ID, DropReasonNotAddressedInGroup,
+				"addressing_reason", reason,
+			), finalizeMark, nil
+		}
 	}
 
 	// 4. Identity check: map the platform sender to a Multica user and
@@ -1173,7 +1181,27 @@ func (r *Router) applyFinalize(ctx context.Context, set ResolverSet, instID pgty
 	}
 }
 
-func (r *Router) drop(ctx context.Context, set ResolverSet, msg channel.InboundMessage, instID pgtype.UUID, reason DropReason) Result {
+// groupAddressed resolves the group-addressing verdict, letting a platform
+// that implements GroupAddressing narrow the adapter's first pass with the
+// installation's own robot identity.
+func (r *Router) groupAddressed(ctx context.Context, set ResolverSet, inst ResolvedInstallation, msg channel.InboundMessage) (bool, string) {
+	if set.Addressing != nil {
+		return set.Addressing.GroupAddressedToBot(ctx, inst, msg)
+	}
+	return msg.AddressedToBot, "adapter_verdict"
+}
+
+func (r *Router) drop(ctx context.Context, set ResolverSet, msg channel.InboundMessage, instID pgtype.UUID, reason DropReason, kv ...any) Result {
+	args := []any{
+		"channel_type", string(msg.Source.ChannelType),
+		"message_id", msg.MessageID,
+		"event_id", msg.EventID,
+		"installation_id", util.UUIDToString(instID),
+		"chat_id", msg.Source.ChatID,
+		"decision", "drop",
+		"reason", string(reason),
+	}
+	r.logger.Info("channel router: inbound dropped", append(args, kv...)...)
 	_ = set.Audit.RecordDrop(ctx, instID, msg, reason)
 	return Result{Outcome: OutcomeDropped, DropReason: reason, InstallationID: instID}
 }

@@ -45,9 +45,41 @@ const TypeInfoFlow channel.Type = "infoflow"
 // app_secret_encrypted is base64-encoded secretbox ciphertext, never plaintext
 // (mirroring dingtalk's app_secret_encrypted). The AppKey itself is not a
 // secret and lives in app_id in the clear.
+//
+// robot is the installation's OWN platform identity, learned once at install
+// time from the robot detail API (best effort — an older row, or a probe that
+// did not answer, simply omits it). It is what lets the group trigger gate tell
+// "@ this robot" from "@ the other robot in the group": an InfoFlow group
+// message names the addressee in its AT / CMD nodes but never says which robot
+// it was delivered to. Empty means the gate stays permissive (any AT node
+// counts), never that a named message is dropped.
 type installConfig struct {
-	AppID              string `json:"app_id"`
-	AppSecretEncrypted string `json:"app_secret_encrypted"`
+	AppID              string         `json:"app_id"`
+	AppSecretEncrypted string         `json:"app_secret_encrypted"`
+	Robot              *robotIdentity `json:"robot,omitempty"`
+}
+
+// robotIdentity is the platform-side identity of this installation's robot.
+// AgentID is the numeric agent id the AT node's "atagentids" carries; UserIDs
+// are the uuap ids its "atusers" / "atuserids" carries.
+type robotIdentity struct {
+	AgentID int64    `json:"agent_id,omitempty"`
+	UserIDs []string `json:"user_ids,omitempty"`
+}
+
+// robotIdentityFromConfig reads the learned robot identity out of a stored
+// channel_installation.config blob. A row written before the identity existed
+// (or one whose probe failed) decodes to the zero value, which the trigger gate
+// reads as "unknown" and treats permissively.
+func robotIdentityFromConfig(raw []byte) robotIdentity {
+	if len(raw) == 0 {
+		return robotIdentity{}
+	}
+	var cfg installConfig
+	if json.Unmarshal(raw, &cfg) != nil || cfg.Robot == nil {
+		return robotIdentity{}
+	}
+	return *cfg.Robot
 }
 
 // credentials is the decoded, decrypted form the channel factory and outbound

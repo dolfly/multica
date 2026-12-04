@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
+	"github.com/dolfly/infoflow"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -147,6 +149,7 @@ func (s *InstallService) RegisterBYO(ctx context.Context, p RegisterBYOParams) (
 	cfgJSON, err := json.Marshal(installConfig{
 		AppID:              appKey,
 		AppSecretEncrypted: base64.StdEncoding.EncodeToString(sealedSecret),
+		Robot:              probeRobotIdentity(ctx, appKey, appSecret, ""),
 	})
 	if err != nil {
 		return db.ChannelInstallation{}, fmt.Errorf("encode infoflow installation config: %w", err)
@@ -159,6 +162,69 @@ func (s *InstallService) RegisterBYO(ctx context.Context, p RegisterBYOParams) (
 		appIDKey:    appKey,
 		configJSON:  cfgJSON,
 	})
+}
+
+// robotIdentityProbeTimeout bounds the best-effort robot-identity lookup at
+// install time. It runs on the install request path, so it must stay short and
+// must never fail the install: a probe that times out just leaves the identity
+// unknown, which the group trigger gate treats permissively.
+const robotIdentityProbeTimeout = 3 * time.Second
+
+// probeRobotIdentity asks the platform who this robot is and returns the
+// identity to persist, or nil when the platform did not answer with anything
+// usable. baseURL overrides the SDK default endpoint so a test can serve the
+// detail route locally. Every failure mode is deliberately swallowed: the
+// AppKey / AppSecret pair has already been validated by the caller's own rules,
+// and a deployment whose platform does not expose the detail route must still be
+// able to install a bot.
+func probeRobotIdentity(ctx context.Context, appKey, appSecret, baseURL string) *robotIdentity {
+	probeCtx, cancel := context.WithTimeout(ctx, robotIdentityProbeTimeout)
+	defer cancel()
+	client, err := infoflow.NewClient(infoflow.Config{AppKey: appKey, AppSecret: appSecret, BaseURL: baseURL})
+	if err != nil {
+		return nil
+	}
+	res, err := client.Bot.Robot.GetInfo(probeCtx)
+	if err != nil {
+		slog.Warn("infoflow: robot identity probe failed; group trigger gate stays permissive",
+			"error", err)
+		return nil
+	}
+	identity := parseRobotIdentity(res.RawJSON())
+	if identity == nil {
+		slog.Warn("infoflow: robot identity probe returned no usable identity; group trigger gate stays permissive")
+	}
+	return identity
+}
+
+// parseRobotIdentity reads the robot's own ids out of a detail response. The
+// payload is protocol-open, so only explicit key spellings are accepted: a
+// generic "id" could be a row id rather than the agent id, and learning a wrong
+// id would make the trigger gate drop messages that really were addressed to
+// this robot. Unknown shapes return nil ("identity unknown"), never a guess.
+func parseRobotIdentity(raw json.RawMessage) *robotIdentity {
+	if len(raw) == 0 {
+		return nil
+	}
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(raw, &envelope) == nil && len(envelope.Data) > 0 {
+		raw = envelope.Data
+	}
+	var body map[string]any
+	if json.Unmarshal(raw, &body) != nil {
+		return nil
+	}
+	identity := &robotIdentity{}
+	if id := firstInt64(body, "agentId", "agentid", "agent_id"); id != 0 {
+		identity.AgentID = id
+	}
+	identity.UserIDs = firstStringSlice(body, "userId", "userid", "user_id", "uuapId", "uuap_id")
+	if identity.AgentID == 0 && len(identity.UserIDs) == 0 {
+		return nil
+	}
+	return identity
 }
 
 // installPersist carries the resolved fields persistInstall writes.
