@@ -5238,8 +5238,13 @@ func TestEnsureRepoReadyReportsSyncFailure(t *testing.T) {
 	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "", nil, nil)
 
 	_, err := d.ensureRepoReady(context.Background(), "ws-1", missingRepo)
-	if err == nil || !strings.Contains(err.Error(), "repo is configured but not synced: git clone --bare:") {
-		t.Fatalf("expected sync failure error with git's output, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "repo is configured but not synced: git clone --bare failed") {
+		t.Fatalf("expected sync failure error naming the failed clone step, got %v", err)
+	}
+	// The failure has to name the repository it could not clone, or the user
+	// cannot tell which of the workspace's repos is broken.
+	if !strings.Contains(err.Error(), missingRepo) {
+		t.Fatalf("expected sync failure error to name the repository URL, got %v", err)
 	}
 }
 

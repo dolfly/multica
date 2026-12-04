@@ -427,7 +427,7 @@ func (c *Cache) SyncContext(ctx context.Context, workspaceID string, repos []Rep
 			if err := gitFetchContext(ctx, barePath); err != nil {
 				c.logger.Warn("repo cache: fetch failed", "url", repo.URL, "error", err)
 				if firstErr == nil {
-					firstErr = err
+					firstErr = withRepoURL(err, repo.URL)
 				}
 			}
 		} else {
@@ -436,7 +436,7 @@ func (c *Cache) SyncContext(ctx context.Context, workspaceID string, repos []Rep
 			if err := gitCloneBareContext(ctx, repo.URL, barePath); err != nil {
 				c.logger.Error("repo cache: clone failed", "url", repo.URL, "error", err)
 				if firstErr == nil {
-					firstErr = err
+					firstErr = withRepoURL(err, repo.URL)
 				}
 			}
 		}
@@ -720,7 +720,12 @@ func gitCloneBareContext(ctx context.Context, url, dest string) error {
 	if out, err := runGitCombinedOutputContext(ctx, args...); err != nil {
 		// Clean up partial clone.
 		os.RemoveAll(dest)
-		return fmt.Errorf("git clone --bare: %s: %w", strings.TrimSpace(string(out)), err)
+		return &RepoSyncError{
+			URL:    url,
+			Step:   SyncStepClone,
+			Output: strings.TrimSpace(string(out)),
+			Err:    err,
+		}
 	}
 	// Record the CA bundle before the refspec migration below fetches again.
 	if err := configureRepoCABundleContext(ctx, dest); err != nil {
@@ -776,7 +781,11 @@ func runGitFetch(barePath string) error {
 
 func runGitFetchContext(ctx context.Context, barePath string) error {
 	if out, err := runGitCombinedOutputContext(ctx, "-C", barePath, "fetch", "origin"); err != nil {
-		return fmt.Errorf("git fetch: %s: %w", strings.TrimSpace(string(out)), err)
+		return &RepoSyncError{
+			Step:   SyncStepFetch,
+			Output: strings.TrimSpace(string(out)),
+			Err:    err,
+		}
 	}
 	return nil
 }
@@ -963,7 +972,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		// Non-fatal: preserve cached state and continue. The agent will
 		// receive an older snapshot than the remote head, so the result
 		// carries the error back to the CLI as well as the daemon log.
-		fetchErr = redact.Text(err.Error())
+		fetchErr = redact.Text(withRepoURL(err, params.RepoURL).Error())
 		c.logger.Warn("repo checkout: fetch failed, agent will see possibly stale code",
 			"url", params.RepoURL,
 			"error", err,
