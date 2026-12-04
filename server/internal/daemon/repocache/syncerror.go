@@ -71,8 +71,10 @@ func (e *RepoSyncError) Error() string {
 	if e.URL != "" {
 		fmt.Fprintf(&b, "\n  multica repo checkout %s", e.URL)
 	}
-	b.WriteString("\n\nThe second command lists another run's checkout of this repository, which you can read from directly; " +
-		"the third works once the user running the daemon has a GitHub credential (`gh auth login`).")
+	b.WriteString("\n\nThe ls line lists another run's checkout of this repository, which you can read from directly.")
+	if e.URL != "" {
+		b.WriteString(" The multica line works again once the user running the daemon has a GitHub credential (`gh auth login`).")
+	}
 	return b.String()
 }
 
@@ -153,8 +155,9 @@ func classifyGitFailure(output string, err error) gitFailureKind {
 }
 
 // repoDisplayName shortens a remote URL to the "owner/repo" form a user
-// recognizes, dropping the scheme, host and .git suffix. It returns the input
-// unchanged for local paths and scp-style URLs it cannot split.
+// recognizes, dropping the scheme, host and .git suffix. It returns "" for a
+// local path or any other input it cannot split, which callers read as "this
+// repository has no remote name to print".
 func repoDisplayName(repoURL string) string {
 	host, path := splitHostAndPath(repoURL)
 	if host == "" {
