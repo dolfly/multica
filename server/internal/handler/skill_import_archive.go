@@ -75,6 +75,13 @@ func (h *Handler) importSkillFromArchive(w http.ResponseWriter, r *http.Request,
 	}
 	imported, err := parseSkillArchiveReader(file, header.Size, filename)
 	if err != nil {
+		// A cap breach (per-file or per-bundle) is a 413, matching the URL
+		// import path, so an oversized asset fails loudly instead of silently
+		// producing an incomplete skill.
+		if isCapError(err) {
+			writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -198,9 +205,13 @@ func parseSkillArchiveReader(archive io.ReaderAt, size int64, filename string) (
 		seenFiles[rel] = f.Name
 		fileContent, ferr := readZipFileBytes(f, maxImportFileSize)
 		if ferr != nil {
-			// An oversize or unreadable individual asset is skipped rather than
-			// failing the whole import, matching the local-runtime importer.
-			continue
+			// An oversize or unreadable entry aborts the import: silently
+			// dropping it is exactly the pre-DO-375 defect — the import would
+			// report success while the skill arrives missing an asset, and the
+			// user only finds out when the skill fails at use time. The
+			// per-file cap is part of the import contract, so a breach is a
+			// loud, explicit failure, not a quiet skip.
+			return nil, ferr
 		}
 		// addFile enforces the per-bundle caps and stores the bytes as text or
 		// as a binary asset depending on their content; a cap breach aborts the
@@ -312,7 +323,7 @@ func readZipFileBytes(f *zip.File, maxSize int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > maxSize {
-		return nil, fmt.Errorf("file %q exceeds %d bytes", f.Name, maxSize)
+		return nil, fmt.Errorf("%w: file %q exceeds %d bytes", errImportCapExceeded, f.Name, maxSize)
 	}
 	return data, nil
 }

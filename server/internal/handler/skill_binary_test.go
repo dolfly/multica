@@ -1,11 +1,14 @@
 package handler
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -192,5 +195,70 @@ func TestSkillBinarySizeCapsAreAtLeast100MiB(t *testing.T) {
 	}
 	if maxImportArchiveUploadSize < maxImportTotalSize {
 		t.Errorf("maxImportArchiveUploadSize = %d, want >= maxImportTotalSize %d", maxImportArchiveUploadSize, maxImportTotalSize)
+	}
+}
+
+// buildTestZipWithOversizedEntry returns a .skill archive whose SKILL.md is
+// tiny but whose supporting entry decompresses to just over the per-file cap.
+// The entry is written deflated (Go's default), so the archive itself is small;
+// the importer must detect the oversize while streaming the decompressed bytes.
+func buildTestZipWithOversizedEntry(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	skillW, err := zw.Create("big/SKILL.md")
+	if err != nil {
+		t.Fatalf("create SKILL.md: %v", err)
+	}
+	if _, err := skillW.Write([]byte("---\nname: oversize\n---\nbody\n")); err != nil {
+		t.Fatalf("write SKILL.md: %v", err)
+	}
+	w, err := zw.Create("big/assets/too-big.bin")
+	if err != nil {
+		t.Fatalf("create entry: %v", err)
+	}
+	// Zero bytes deflate to almost nothing but the importer reads them back in
+	// full, so this exercises the per-file cap without a 100 MiB source file.
+	zeros := make([]byte, 64<<10)
+	for remaining := int64(maxImportFileSize + 1); remaining > 0; {
+		chunk := int64(len(zeros))
+		if remaining < chunk {
+			chunk = remaining
+		}
+		if _, err := w.Write(zeros[:chunk]); err != nil {
+			t.Fatalf("write zeros: %v", err)
+		}
+		remaining -= chunk
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// An archive whose supporting file exceeds the per-file cap must fail the
+// import with a 413 and leave no partial skill behind — silently dropping the
+// asset (and returning 201) is exactly the pre-DO-375 defect (DO-375 rework).
+func TestImportSkillArchiveRejectsOversizedFile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("decompresses a 100 MiB entry")
+	}
+	data := buildTestZipWithOversizedEntry(t)
+	req, _ := multipartUpload(t, "oversize.skill", data)
+	req.Header.Set("X-Workspace-ID", testWorkspaceID)
+	req.Header.Set("X-User-ID", testUserID)
+
+	w := httptest.NewRecorder()
+	testHandler.ImportSkill(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413 (body: %.300s)", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "too-big.bin") {
+		t.Fatalf("error must name the offending file: %.300s", w.Body.String())
+	}
+
+	var created int
+	if err := testPool.QueryRow(t.Context(), `SELECT count(*) FROM skill WHERE workspace_id = $1 AND name = 'oversize'`, testWorkspaceID).Scan(&created); err != nil || created != 0 {
+		t.Fatalf("oversized import persisted a partial skill: count=%d, error=%v", created, err)
 	}
 }

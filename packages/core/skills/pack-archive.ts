@@ -191,8 +191,12 @@ export function selectSkillArchiveMembers(
     }
     // Binary assets are packed, not dropped: the archive is a byte container,
     // so an image or a font survives the round trip. Dropping them here is
-    // what made a skill imported from a local folder lose its assets.
-    if (file.size > MAX_SKILL_FILE_BYTES) continue;
+    // what made a skill imported from a local folder lose its assets. A file
+    // over the per-file cap is a loud error, not a skip — silently leaving it
+    // out would produce an incomplete skill that looks fine until use time.
+    if (file.size > MAX_SKILL_FILE_BYTES) {
+      return { ok: false, error: "too_large" };
+    }
     supportingCount += 1;
     if (supportingCount > MAX_SKILL_FILE_COUNT) {
       return { ok: false, error: "too_many_files" };

@@ -181,7 +181,7 @@ function fileWithPath(
 }
 
 describe("prepareSkillArchiveFromPickerFiles", () => {
-  it("does not call arrayBuffer for ignored or oversized entries", async () => {
+  it("fails loudly on an oversized entry and does not read its bytes", async () => {
     const skill = fileWithPath("SKILL.md", "skill/SKILL.md", bytes(SKILL_MD));
     const ignored = fileWithPath(
       ".DS_Store",
@@ -208,12 +208,24 @@ describe("prepareSkillArchiveFromPickerFiles", () => {
     const icon = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
     const binary = fileWithPath("icon.png", "skill/icon.png", icon);
 
+    // The oversized supporting file must fail the whole pack loudly rather
+    // than being silently dropped — a silent drop would produce a skill that
+    // looks fine until the missing asset breaks it at use time.
     const prepared = await prepareSkillArchiveFromPickerFiles([
       skill,
       ignored,
       oversized,
       binary,
     ]);
+    expect(prepared).toEqual({ ok: false, error: "too_large" });
+  });
+
+  it("packs a binary asset and reads its bytes", async () => {
+    const skill = fileWithPath("SKILL.md", "skill/SKILL.md", bytes(SKILL_MD));
+    const icon = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const binary = fileWithPath("icon.png", "skill/icon.png", icon);
+
+    const prepared = await prepareSkillArchiveFromPickerFiles([skill, binary]);
     expect(prepared.ok).toBe(true);
     if (!prepared.ok) return;
     expect(prepared.preview.fileCount).toBe(2);

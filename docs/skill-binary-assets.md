@@ -127,6 +127,13 @@ binary asset back to the client is base64 (4/3 of the bytes) and is the one
 place a large asset is held twice. A 100 MiB asset is therefore ~130 MiB of
 transient memory on a read — acceptable, but the reason the caps are not larger.
 
+A cap breach is a **loud** failure on every explicit-import path — archive,
+URL and the web packer all reject with a readable error naming the file and the
+limit (413 on the server, `too_large` in the packer). The one deliberate
+skip remains the daemon's background scan of runtime-local skill directories,
+where an oversized file is dropped silently because the user never asked to
+import it as a single action.
+
 ## Known gaps
 
 - **No `.skill` export exists.** The repo has an importer and a packer used by
