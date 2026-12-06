@@ -900,6 +900,12 @@ var errImportCapExceeded = errors.New("import cap exceeded")
 // than a permanent error.
 var errImportSourceUnavailable = errors.New("import source temporarily unavailable")
 
+// errSkillHubNotFound marks a skillhub.cn slug (or namespace/slug pair) the
+// platform does not know. It is wrapped in an importInputError so it surfaces as
+// 422, and matched with errors.Is so the import can retry the unqualified slug
+// when only the namespace was wrong.
+var errSkillHubNotFound = errors.New("skill not found on skillhub.cn")
+
 // importInputError marks a skill import failure caused by the user-supplied URL
 // (e.g. malformed source URL, non-existent branch/ref, or missing SKILL.md at
 // the root of a multi-skill repository) rather than an upstream outage.
@@ -1086,6 +1092,7 @@ const (
 	sourceClawHub importSource = iota
 	sourceSkillsSh
 	sourceGitHub
+	sourceSkillHubCn
 )
 
 // detectImportSource determines the source from a URL.
@@ -1114,12 +1121,14 @@ func detectImportSource(raw string) (importSource, string, error) {
 		return sourceClawHub, normalized, nil
 	case host == "github.com" || host == "www.github.com":
 		return sourceGitHub, normalized, nil
+	case host == "skillhub.cn" || host == "www.skillhub.cn":
+		return sourceSkillHubCn, normalized, nil
 	default:
 		// If no host (bare slug), default to clawhub
 		if !strings.Contains(raw, "/") || !strings.Contains(raw, ".") {
 			return sourceClawHub, raw, nil
 		}
-		return 0, "", fmt.Errorf("unsupported source: %s (supported: clawhub.ai, skills.sh, github.com)", host)
+		return 0, "", fmt.Errorf("unsupported source: %s (supported: clawhub.ai, skills.sh, github.com, skillhub.cn)", host)
 	}
 }
 
@@ -1322,6 +1331,197 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 	}
 
 	return result, nil
+}
+
+// --- skillhub.cn import ---
+
+// skillHubAPIBase is SkillHub's public HTTP API root. SkillHub publishes no
+// versioned API contract, so it stays a var: tests point it at an httptest
+// server, and an upstream host change is a one-line edit.
+var skillHubAPIBase = "https://api.skillhub.cn/api/v1"
+
+// maxSkillHubArchiveSize bounds the compressed .zip downloaded from SkillHub. It
+// defaults to the shared archive cap so the download and the upload path stay in
+// step, and is a var so tests can shrink it instead of allocating the real cap.
+var maxSkillHubArchiveSize int64 = maxImportArchiveUploadSize
+
+// skillHubSkillResponse is the subset of GET /api/v1/skills/{slug} the import
+// needs: the summary (used when SKILL.md omits its description), the latest
+// version, and the namespace handle (recorded as provenance).
+type skillHubSkillResponse struct {
+	Skill         skillHubSkill     `json:"skill"`
+	LatestVersion skillHubVersion   `json:"latestVersion"`
+	Namespace     skillHubNamespace `json:"namespace"`
+}
+
+type skillHubSkill struct {
+	Summary string `json:"summary"`
+}
+
+type skillHubVersion struct {
+	Version string `json:"version"`
+}
+
+type skillHubNamespace struct {
+	Handle string `json:"handle"`
+}
+
+// parseSkillHubParts extracts the optional namespace and the skill slug from a
+// skillhub.cn URL. SkillHub's public detail route has two forms:
+//
+//	https://skillhub.cn/skills/{slug}
+//	https://skillhub.cn/skills/{namespace}/{slug}
+//
+// The bare /skills listing carries no skill and is rejected rather than being
+// mistaken for a skill named "skills".
+func parseSkillHubParts(raw string) (namespace, slug string, err error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid URL: %w", err)
+	}
+	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(parts) < 2 || parts[0] != "skills" {
+		return "", "", fmt.Errorf("expected URL format: skillhub.cn/skills/{slug} or skillhub.cn/skills/{namespace}/{slug}, got: %s", parsed.Path)
+	}
+	rest := parts[1:]
+	switch len(rest) {
+	case 1:
+		slug = rest[0]
+	case 2:
+		namespace, slug = rest[0], rest[1]
+	default:
+		return "", "", fmt.Errorf("expected URL format: skillhub.cn/skills/{slug} or skillhub.cn/skills/{namespace}/{slug}, got: %s", parsed.Path)
+	}
+	if slug == "" {
+		return "", "", fmt.Errorf("missing skill slug in URL: %s", raw)
+	}
+	// The site prints namespaces as @handle in canonical names; the API accepts
+	// either form, so normalize to the bare handle.
+	namespace = strings.TrimPrefix(namespace, "@")
+	return namespace, slug, nil
+}
+
+// fetchSkillHubMetadata reads a skill's public metadata. A 404 is a client input
+// error (the slug does not exist) rather than an upstream outage.
+func fetchSkillHubMetadata(ctx context.Context, httpClient *http.Client, slug, namespace string) (*skillHubSkillResponse, error) {
+	metaURL := skillHubAPIBase + "/skills/" + url.PathEscape(slug)
+	if namespace != "" {
+		metaURL += "?namespace=" + url.QueryEscape(namespace)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metaURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to reach skillhub.cn: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, wrapImportInputError(fmt.Errorf("%w: %s", errSkillHubNotFound, slug))
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("skillhub import: metadata returned status %d", resp.StatusCode)
+	}
+	var meta skillHubSkillResponse
+	if err := json.NewDecoder(resp.Body).Decode(&meta); err != nil {
+		return nil, fmt.Errorf("failed to parse SkillHub response")
+	}
+	return &meta, nil
+}
+
+// fetchSkillHubArchive downloads a skill's .zip bundle. SkillHub answers with a
+// 302 to a COS object, so the client must follow redirects (the default client
+// does). The body is capped at maxSkillHubArchiveSize so an oversized object
+// cannot exhaust memory before parseSkillArchive's per-file caps apply.
+func fetchSkillHubArchive(ctx context.Context, httpClient *http.Client, slug, namespace string) ([]byte, error) {
+	downloadURL := skillHubAPIBase + "/download?slug=" + url.QueryEscape(slug)
+	if namespace != "" {
+		downloadURL += "&namespace=" + url.QueryEscape(namespace)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/zip, */*")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to reach skillhub.cn: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, wrapImportInputError(fmt.Errorf("%w: %s", errSkillHubNotFound, slug))
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("skillhub import: download returned status %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSkillHubArchiveSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("skillhub import: reading %s archive: %w", slug, err)
+	}
+	if int64(len(body)) > maxSkillHubArchiveSize {
+		return nil, fmt.Errorf("%w: skillhub archive for %s exceeds %d byte limit", errImportCapExceeded, slug, maxSkillHubArchiveSize)
+	}
+	return body, nil
+}
+
+// fetchFromSkillHubCn imports a skill published on skillhub.cn. The bundle is a
+// plain .zip served by the platform, so it is parsed with the same archive
+// reader the upload path uses: SKILL.md rooting, zip-slip validation, per-file
+// and per-bundle caps, and (once binary assets are storable) binary preservation
+// all come from that shared path rather than a second implementation.
+func fetchFromSkillHubCn(ctx context.Context, httpClient *http.Client, rawURL string) (*importedSkill, error) {
+	namespace, slug, err := parseSkillHubParts(rawURL)
+	if err != nil {
+		return nil, wrapImportInputError(err)
+	}
+
+	meta, err := fetchSkillHubMetadata(ctx, httpClient, slug, namespace)
+	if err != nil {
+		// A namespace that the platform does not recognize (a hand-written URL, or
+		// the owner handle where the namespace handle belongs) must not hide a
+		// skill that is unique by slug: retry once unqualified before failing.
+		if namespace == "" || !errors.Is(err, errSkillHubNotFound) {
+			return nil, err
+		}
+		namespace = ""
+		meta, err = fetchSkillHubMetadata(ctx, httpClient, slug, "")
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	archive, err := fetchSkillHubArchive(ctx, httpClient, slug, namespace)
+	if err != nil {
+		return nil, err
+	}
+
+	imported, err := parseSkillArchive(archive, slug+".zip")
+	if err != nil {
+		return nil, fmt.Errorf("skillhub import: %s: %w", slug, err)
+	}
+
+	// The SKILL.md inside the bundle is authoritative for name and description;
+	// SkillHub's listing summary only fills a missing description.
+	if imported.description == "" {
+		imported.description = meta.Skill.Summary
+	}
+
+	imported.origin = map[string]any{
+		"type":       "skillhub_cn",
+		"source_url": rawURL,
+		"slug":       slug,
+	}
+	if namespace != "" {
+		imported.origin["namespace"] = namespace
+	}
+	if version := meta.LatestVersion.Version; version != "" {
+		imported.origin["version"] = version
+	}
+	return imported, nil
 }
 
 // --- skills.sh import ---
@@ -2500,6 +2700,8 @@ func (h *Handler) ImportSkill(w http.ResponseWriter, r *http.Request) {
 		imported, err = fetchFromSkillsSh(ctx, httpClient, normalized)
 	case sourceGitHub:
 		imported, err = fetchFromGitHub(ctx, httpClient, normalized)
+	case sourceSkillHubCn:
+		imported, err = fetchFromSkillHubCn(ctx, httpClient, normalized)
 	}
 	if err != nil {
 		status, msg := importSkillErrorResponse(ctx, err)

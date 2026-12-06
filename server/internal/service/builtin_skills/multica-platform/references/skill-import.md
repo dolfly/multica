@@ -57,11 +57,16 @@ multica skill import --url skills.sh/owner/repo/skill --output json
 multica skill import --url github.com/owner/repo --output json
 multica skill import --url github.com/owner/repo/tree/main/path/to/skill --output json
 multica skill import --url github.com/owner/repo/blob/main/path/to/SKILL.md --output json
+multica skill import --url skillhub.cn/skills/{slug} --output json
+multica skill import --url skillhub.cn/skills/{namespace}/{slug} --output json
 ```
 
-- `clawhub.ai`, `skills.sh`, `github.com` are the recognized hosts.
+- `clawhub.ai`, `skills.sh`, `github.com`, `skillhub.cn` are the recognized hosts.
 - A GitHub URL may be a bare `owner/repo`, a `/tree/{ref}/...` directory, or a
   `/blob/{ref}/.../SKILL.md` file.
+- A SkillHub URL is `skillhub.cn/skills/{slug}` or, when the slug is only unique
+  within its publisher, `skillhub.cn/skills/{namespace}/{slug}`. The bundle is
+  the platform's own `.zip`, parsed exactly like an uploaded archive.
 - A bare ClawHub slug (no host) is accepted and routed to ClawHub.
 - Any other host is rejected with a 400 naming the supported sources.
 
