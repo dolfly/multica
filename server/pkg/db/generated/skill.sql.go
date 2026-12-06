@@ -252,7 +252,7 @@ func (q *Queries) GetSkillByWorkspaceAndName(ctx context.Context, arg GetSkillBy
 }
 
 const getSkillFile = `-- name: GetSkillFile :one
-SELECT id, skill_id, path, content, created_at, updated_at FROM skill_file
+SELECT id, skill_id, path, content, created_at, updated_at, binary_content FROM skill_file
 WHERE id = $1
 `
 
@@ -266,6 +266,7 @@ func (q *Queries) GetSkillFile(ctx context.Context, id pgtype.UUID) (SkillFile, 
 		&i.Content,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BinaryContent,
 	)
 	return i, err
 }
@@ -554,8 +555,8 @@ func (q *Queries) ListAgentSkillsByWorkspace(ctx context.Context, workspaceID pg
 
 const listSkillFileMetadata = `-- name: ListSkillFileMetadata :many
 SELECT id, skill_id, path,
-       octet_length(content)::bigint AS size,
-       encode(sha256(convert_to(content, 'UTF8')), 'hex') AS content_hash,
+       octet_length(coalesce(binary_content, convert_to(content, 'UTF8')))::bigint AS size,
+       encode(sha256(coalesce(binary_content, convert_to(content, 'UTF8'))), 'hex') AS content_hash,
        created_at, updated_at
 FROM skill_file
 WHERE skill_id = $1
@@ -585,6 +586,9 @@ type ListSkillFileMetadataRow struct {
 // one containing a bare backslash — a regex `\d+`, a Windows path, a LaTeX
 // snippet — fails outright with "invalid input syntax for type bytea",
 // turning an ordinary skill into a 500 on this endpoint.
+// octet_length/sha256 run over binary_content when it is set, so a binary
+// asset reports the size and hash of its real bytes rather than of the empty
+// content placeholder. See migration 781.
 func (q *Queries) ListSkillFileMetadata(ctx context.Context, skillID pgtype.UUID) ([]ListSkillFileMetadataRow, error) {
 	rows, err := q.db.Query(ctx, listSkillFileMetadata, skillID)
 	if err != nil {
@@ -615,7 +619,7 @@ func (q *Queries) ListSkillFileMetadata(ctx context.Context, skillID pgtype.UUID
 
 const listSkillFiles = `-- name: ListSkillFiles :many
 
-SELECT id, skill_id, path, content, created_at, updated_at FROM skill_file
+SELECT id, skill_id, path, content, created_at, updated_at, binary_content FROM skill_file
 WHERE skill_id = $1
 ORDER BY path ASC
 `
@@ -637,6 +641,7 @@ func (q *Queries) ListSkillFiles(ctx context.Context, skillID pgtype.UUID) ([]Sk
 			&i.Content,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.BinaryContent,
 		); err != nil {
 			return nil, err
 		}
@@ -649,7 +654,7 @@ func (q *Queries) ListSkillFiles(ctx context.Context, skillID pgtype.UUID) ([]Sk
 }
 
 const listSkillFilesBySkillIDs = `-- name: ListSkillFilesBySkillIDs :many
-SELECT id, skill_id, path, content, created_at, updated_at FROM skill_file
+SELECT id, skill_id, path, content, created_at, updated_at, binary_content FROM skill_file
 WHERE skill_id = ANY($1::uuid[])
 ORDER BY skill_id, path ASC
 `
@@ -676,6 +681,7 @@ func (q *Queries) ListSkillFilesBySkillIDs(ctx context.Context, skillIds []pgtyp
 			&i.Content,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.BinaryContent,
 		); err != nil {
 			return nil, err
 		}
@@ -986,22 +992,32 @@ func (q *Queries) UpdateSkill(ctx context.Context, arg UpdateSkillParams) (Skill
 }
 
 const upsertSkillFile = `-- name: UpsertSkillFile :one
-INSERT INTO skill_file (skill_id, path, content)
-VALUES ($1, $2, $3)
+INSERT INTO skill_file (skill_id, path, content, binary_content)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT (skill_id, path) DO UPDATE SET
     content = EXCLUDED.content,
+    binary_content = EXCLUDED.binary_content,
     updated_at = now()
-RETURNING id, skill_id, path, content, created_at, updated_at
+RETURNING id, skill_id, path, content, created_at, updated_at, binary_content
 `
 
 type UpsertSkillFileParams struct {
-	SkillID pgtype.UUID `json:"skill_id"`
-	Path    string      `json:"path"`
-	Content string      `json:"content"`
+	SkillID       pgtype.UUID `json:"skill_id"`
+	Path          string      `json:"path"`
+	Content       string      `json:"content"`
+	BinaryContent []byte      `json:"binary_content"`
 }
 
+// binary_content is the discriminator: NULL stores a text file (content holds the
+// body), non-NULL stores a binary file (content is empty). Both columns are
+// always written together so a row can never carry a stale value in the unused one.
 func (q *Queries) UpsertSkillFile(ctx context.Context, arg UpsertSkillFileParams) (SkillFile, error) {
-	row := q.db.QueryRow(ctx, upsertSkillFile, arg.SkillID, arg.Path, arg.Content)
+	row := q.db.QueryRow(ctx, upsertSkillFile,
+		arg.SkillID,
+		arg.Path,
+		arg.Content,
+		arg.BinaryContent,
+	)
 	var i SkillFile
 	err := row.Scan(
 		&i.ID,
@@ -1010,6 +1026,7 @@ func (q *Queries) UpsertSkillFile(ctx context.Context, arg UpsertSkillFileParams
 		&i.Content,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BinaryContent,
 	)
 	return i, err
 }

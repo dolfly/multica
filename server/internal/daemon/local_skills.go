@@ -1,16 +1,14 @@
 package daemon
 
 import (
-	"bytes"
+	"encoding/base64"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/skill"
@@ -18,12 +16,13 @@ import (
 )
 
 const (
-	maxLocalSkillFileSize   int64 = 1 << 20
-	maxLocalSkillBundleSize int64 = 8 << 20
-	// Kept in lockstep with the server-side importer's maxImportFileCount so a
-	// skill that imports from a URL/archive also imports from a runtime-local
-	// directory. The 8 MiB bundle cap is the real guard on skill size.
-	maxLocalSkillFileCount = 512
+	// Kept in lockstep with the server-side importer's maxImportFileSize /
+	// maxImportTotalSize / maxImportFileCount so a skill that imports from a
+	// URL/archive also imports from a runtime-local directory. The bundle cap
+	// is the real guard on skill size.
+	maxLocalSkillFileSize   int64 = 100 << 20 // 100 MiB per file
+	maxLocalSkillBundleSize int64 = 200 << 20 // 200 MiB per bundle
+	maxLocalSkillFileCount        = 512
 	// Cap how deep skill discovery descends below a runtime root. opencode
 	// stores skills two levels deep (e.g. `release/reporter/SKILL.md`); a
 	// few extra levels covers any realistic future layout while bounding
@@ -445,55 +444,19 @@ func collectLocalSkillFiles(skillDir string, includeContent bool) ([]SkillFileDa
 		if err != nil || info.Size() > maxLocalSkillFileSize {
 			return nil
 		}
-		// A binary supporting file cannot survive SkillFileData.Content: the
-		// bytes go out as a Go string and encoding/json rewrites every invalid
-		// UTF-8 byte to U+FFFD, so writeSkillFiles later recreates a file that
-		// differs from the original and will not open.
+		// Read the bytes and let their content decide the representation, the
+		// same rule the server-side importer applies (skill.IsBinaryBytes):
+		// valid UTF-8 without NUL travels as text, anything else as base64 in
+		// ContentBase64. Carrying a binary file through Content instead is what
+		// corrupts it — encoding/json rewrites every invalid byte to U+FFFD —
+		// which is why such files used to be dropped here.
 		//
-		// IsLikelyBinaryFilePath is the cheap first pass on the extension — the
-		// same heuristic the archive/URL importer uses — checked before any
-		// read so a known-binary file never pays the I/O. On its own it misses
-		// a binary file with an unlisted or missing extension (a .safetensors,
-		// a .parquet, a stray no-extension blob) and a text file in a
-		// non-UTF-8 encoding, both of which corrupt exactly the same way.
-		if skill.IsLikelyBinaryFilePath(rel) {
-			slog.Info("local skill: skipping binary file",
-				"skill_dir", skillDir,
-				"path", filepath.ToSlash(rel),
-				"size", info.Size(),
-				"reason", "binary_extension",
-			)
-			return nil
-		}
-		// The read below is the actual guarantee: skip whenever the bytes
-		// themselves are not safely round-trippable, regardless of what the
-		// extension suggested. This runs on both the includeContent=false
-		// (discovery) and includeContent=true (sync) passes so they agree on
-		// which files make up the bundle — skipping the read on the false pass
-		// would let a discovery listing promise a file that sync then silently
-		// drops.
-		//
-		// Valid UTF-8 alone is not enough: a NUL byte is legal UTF-8 but the
-		// server-side import path strips every 0x00 via sanitizeNullBytes
-		// (server/internal/handler/skill_create.go), so a file that is valid
-		// UTF-8 but contains NUL — UTF-16LE text made of ASCII characters is a
-		// realistic example — still comes back different from what went in.
-		// Require both: valid UTF-8 AND NUL-free.
+		// The read runs on both the includeContent=false (discovery) and
+		// includeContent=true (sync) passes so they agree on which files make up
+		// the bundle — skipping the read on the false pass would let a discovery
+		// listing promise a file that sync then silently drops.
 		content, err := os.ReadFile(path)
 		if err != nil {
-			return nil
-		}
-		if !utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0 {
-			reason := "invalid_utf8"
-			if utf8.Valid(content) {
-				reason = "embedded_nul"
-			}
-			slog.Info("local skill: skipping binary file",
-				"skill_dir", skillDir,
-				"path", filepath.ToSlash(rel),
-				"size", info.Size(),
-				"reason", reason,
-			)
 			return nil
 		}
 		if len(files) >= maxLocalSkillFileCount {
@@ -506,7 +469,11 @@ func collectLocalSkillFiles(skillDir string, includeContent bool) ([]SkillFileDa
 
 		file := SkillFileData{Path: filepath.ToSlash(rel)}
 		if includeContent {
-			file.Content = string(content)
+			if skill.IsBinaryBytes(content) {
+				file.ContentBase64 = base64.StdEncoding.EncodeToString(content)
+			} else {
+				file.Content = string(content)
+			}
 		}
 		files = append(files, file)
 		return nil

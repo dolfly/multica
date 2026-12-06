@@ -1038,7 +1038,14 @@ func writeSkillFilesWithNamesTracked(skillsDir string, skills []SkillContextForE
 			if err := recordMkdirAll(filepath.Dir(fpath), 0o755, manifest); err != nil {
 				return nil, err
 			}
-			if err := recordWriteFile(fpath, []byte(f.Content), 0o644, manifest); err != nil {
+			// A binary asset is written from its decoded bytes; writing the base64
+			// text (or a U+FFFD-corrupted string) here is what used to make an
+			// imported skill's images and fonts unusable at runtime.
+			data, err := f.Bytes()
+			if err != nil {
+				return nil, err
+			}
+			if err := recordWriteFile(fpath, data, 0o644, manifest); err != nil {
 				return nil, err
 			}
 		}

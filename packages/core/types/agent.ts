@@ -994,7 +994,10 @@ export interface SkillFile {
   id: string;
   skill_id: string;
   path: string;
+  /** Body of a text file; empty when `content_base64` is set. */
   content: string;
+  /** Exact bytes of a binary asset (base64); empty for a text file. */
+  content_base64?: string;
   created_at: string;
   updated_at: string;
 }
@@ -1022,7 +1025,7 @@ export interface SkillVersionSummary {
 export interface SkillVersion extends SkillVersionSummary {
   description: string;
   content: string;
-  files: { path: string; content: string }[];
+  files: { path: string; content: string; content_base64?: string }[];
 }
 
 export interface CreateSkillRequest {
@@ -1030,7 +1033,7 @@ export interface CreateSkillRequest {
   description?: string;
   content?: string;
   config?: Record<string, unknown>;
-  files?: { path: string; content: string }[];
+  files?: { path: string; content: string; content_base64?: string }[];
 }
 
 /** Structured body of POST /api/skills/import when uploading an archive. */

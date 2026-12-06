@@ -25,6 +25,25 @@ type skillCreateInput struct {
 	VersionSource string
 }
 
+// skillFileWriteParams maps a create/update request onto the single writer of
+// skill_file. It is the one place that decides which of content /
+// binary_content carries the body, so no call site can persist a binary asset
+// as (corrupted) text or leave a stale value in the unused column. A malformed
+// base64 payload is stored as an empty binary asset rather than written to the
+// text column, where it would silently corrupt the file.
+func skillFileWriteParams(skillID pgtype.UUID, f CreateSkillFileRequest) db.UpsertSkillFileParams {
+	params := db.UpsertSkillFileParams{
+		SkillID: skillID,
+		Path:    sanitizeNullBytes(f.Path),
+	}
+	if f.IsBinary() {
+		params.BinaryContent = f.Bytes()
+		return params
+	}
+	params.Content = sanitizeNullBytes(f.Content)
+	return params
+}
+
 // createSkillWithFilesInTx writes a skill plus its supporting files using the
 // provided sqlc Queries handle, which must already be bound to an open
 // transaction. Callers compose skill creation with other writes (e.g. agent
@@ -58,11 +77,7 @@ func createSkillWithFilesInTx(ctx context.Context, qtx *db.Queries, input skillC
 		if skillpkg.IsReservedContentPath(f.Path) {
 			continue
 		}
-		sf, err := qtx.UpsertSkillFile(ctx, db.UpsertSkillFileParams{
-			SkillID: skill.ID,
-			Path:    sanitizeNullBytes(f.Path),
-			Content: sanitizeNullBytes(f.Content),
-		})
+		sf, err := qtx.UpsertSkillFile(ctx, skillFileWriteParams(skill.ID, f))
 		if err != nil {
 			return SkillWithFilesResponse{}, err
 		}
@@ -237,11 +252,7 @@ func (h *Handler) overwriteSkillWithFiles(ctx context.Context, input skillOverwr
 	}
 	fileResps := make([]SkillFileResponse, 0, len(input.Files))
 	for _, f := range input.Files {
-		sf, err := qtx.UpsertSkillFile(ctx, db.UpsertSkillFileParams{
-			SkillID: skill.ID,
-			Path:    sanitizeNullBytes(f.Path),
-			Content: sanitizeNullBytes(f.Content),
-		})
+		sf, err := qtx.UpsertSkillFile(ctx, skillFileWriteParams(skill.ID, f))
 		if err != nil {
 			return SkillWithFilesResponse{}, err
 		}

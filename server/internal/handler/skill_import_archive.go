@@ -18,8 +18,15 @@ import (
 // archive import path. The decompressed bundle is still held to the existing
 // per-file / total / file-count caps (maxImportFileSize, maxImportTotalSize,
 // maxImportFileCount); this outer cap just stops a client from streaming an
-// unbounded compressed body before those decompression limits can apply.
-const maxImportArchiveUploadSize = 16 << 20 // 16 MiB
+// unbounded compressed body before those decompression limits can apply. It is
+// sized so a bundle carrying one maxImportFileSize asset still fits.
+const maxImportArchiveUploadSize = 256 << 20 // 256 MiB
+
+// maxImportMultipartMemory is how much of the upload ParseMultipartForm keeps
+// in RAM before spilling the rest to a temporary file. Kept far below the
+// upload cap so a 100+ MiB archive is never held whole in memory: the file is
+// read through zip.Reader over the spooled multipart.File (an io.ReaderAt).
+const maxImportMultipartMemory = 32 << 20 // 32 MiB
 
 // isMultipartForm reports whether the request carries a multipart/form-data
 // body (an uploaded skill archive) rather than the JSON URL-import body.
@@ -35,7 +42,7 @@ func isMultipartForm(r *http.Request) bool {
 // legacy pre-on_conflict client for it to stay compatible with.
 func (h *Handler) importSkillFromArchive(w http.ResponseWriter, r *http.Request, workspaceID string, workspaceUUID, creatorUUID pgtype.UUID, creatorID string) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportArchiveUploadSize)
-	if err := r.ParseMultipartForm(maxImportArchiveUploadSize); err != nil {
+	if err := r.ParseMultipartForm(maxImportMultipartMemory); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid multipart upload or file exceeds the size limit")
 		return
 	}
@@ -62,17 +69,11 @@ func (h *Handler) importSkillFromArchive(w http.ResponseWriter, r *http.Request,
 	}
 	defer file.Close()
 
-	data, err := io.ReadAll(file)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "failed to read uploaded file")
-		return
-	}
-
 	filename := ""
 	if header != nil {
 		filename = header.Filename
 	}
-	imported, err := parseSkillArchive(data, filename)
+	imported, err := parseSkillArchiveReader(file, header.Size, filename)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -81,19 +82,31 @@ func (h *Handler) importSkillFromArchive(w http.ResponseWriter, r *http.Request,
 	h.finishSkillImport(w, r, workspaceID, workspaceUUID, creatorUUID, creatorID, strategy, true, imported)
 }
 
-// parseSkillArchive decompresses an uploaded skill archive (.skill / .zip) into
-// an importedSkill. A .skill file is a standard zip whose entries sit either at
-// the archive root (SKILL.md, scripts/...) or nested under a single top-level
+// parseSkillArchive decompresses an in-memory skill archive. It is the
+// []byte entry point used by tests and by any caller that already holds the
+// upload; the HTTP path uses parseSkillArchiveReader so a large upload is never
+// copied into memory.
+func parseSkillArchive(data []byte, filename string) (*importedSkill, error) {
+	return parseSkillArchiveReader(bytes.NewReader(data), int64(len(data)), filename)
+}
+
+// parseSkillArchiveReader decompresses an uploaded skill archive (.skill / .zip)
+// into an importedSkill. A .skill file is a standard zip whose entries sit either
+// at the archive root (SKILL.md, scripts/...) or nested under a single top-level
 // directory (my-skill/SKILL.md, my-skill/scripts/...) — the layout produced by
 // Anthropic's package_skill. Both are accepted by rooting on the shallowest
 // SKILL.md found.
+//
+// The archive is read from an io.ReaderAt (the spooled multipart file, or a
+// bytes.Reader in tests) rather than being slurped into memory, so a bundle
+// carrying a 100 MiB asset does not cost a second 100 MiB copy of the upload.
 //
 // Safety: every entry is validated against traversal / absolute paths
 // (zip-slip), the reserved SKILL.md supporting path is dropped, per-file size is
 // bounded while reading (so a lying zip header can't blow up memory), and the
 // shared addFile enforces the per-bundle byte and file-count caps.
-func parseSkillArchive(data []byte, filename string) (*importedSkill, error) {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+func parseSkillArchiveReader(archive io.ReaderAt, size int64, filename string) (*importedSkill, error) {
+	zr, err := zip.NewReader(archive, size)
 	if err != nil {
 		return nil, fmt.Errorf("uploaded file is not a valid .skill/.zip archive")
 	}
@@ -183,14 +196,15 @@ func parseSkillArchive(data []byte, filename string) (*importedSkill, error) {
 			return nil, fmt.Errorf("archive entries %q and %q resolve to the same path %q", previous, f.Name, rel)
 		}
 		seenFiles[rel] = f.Name
-		fileContent, ferr := readZipFile(f, maxImportFileSize)
+		fileContent, ferr := readZipFileBytes(f, maxImportFileSize)
 		if ferr != nil {
 			// An oversize or unreadable individual asset is skipped rather than
 			// failing the whole import, matching the local-runtime importer.
 			continue
 		}
-		// addFile enforces the per-bundle caps and drops binary assets; a cap
-		// breach aborts the import instead of silently truncating it.
+		// addFile enforces the per-bundle caps and stores the bytes as text or
+		// as a binary asset depending on their content; a cap breach aborts the
+		// import instead of silently truncating it.
 		if err := imported.addFile(rel, fileContent); err != nil {
 			return nil, err
 		}
@@ -272,22 +286,33 @@ func isIgnoredArchiveEntry(rel string) bool {
 	return false
 }
 
-// readZipFile reads a single zip entry, capping the read at maxSize+1 bytes so a
-// header that under-reports its uncompressed size cannot force an unbounded
-// allocation. Entries larger than maxSize are rejected.
+// readZipFile reads a single zip entry as text, capping the read at
+// maxSize+1 bytes so a header that under-reports its uncompressed size cannot
+// force an unbounded allocation. Entries larger than maxSize are rejected.
 func readZipFile(f *zip.File, maxSize int64) (string, error) {
-	rc, err := f.Open()
+	data, err := readZipFileBytes(f, maxSize)
 	if err != nil {
 		return "", err
+	}
+	return string(data), nil
+}
+
+// readZipFileBytes is readZipFile without the text assumption: the primary
+// SKILL.md is always text, but a supporting asset may be any bytes, and the
+// caller decides how to store them.
+func readZipFileBytes(f *zip.File, maxSize int64) ([]byte, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
 	}
 	defer rc.Close()
 
 	data, err := io.ReadAll(io.LimitReader(rc, maxSize+1))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if int64(len(data)) > maxSize {
-		return "", fmt.Errorf("file %q exceeds %d bytes", f.Name, maxSize)
+		return nil, fmt.Errorf("file %q exceeds %d bytes", f.Name, maxSize)
 	}
-	return string(data), nil
+	return data, nil
 }

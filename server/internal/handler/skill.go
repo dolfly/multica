@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -105,12 +106,17 @@ type AgentSkillSummary struct {
 }
 
 type SkillFileResponse struct {
-	ID        string `json:"id"`
-	SkillID   string `json:"skill_id"`
-	Path      string `json:"path"`
-	Content   string `json:"content"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	ID      string `json:"id"`
+	SkillID string `json:"skill_id"`
+	Path    string `json:"path"`
+	// Content is the body of a text file; empty for a binary asset.
+	Content string `json:"content"`
+	// ContentBase64 is the exact byte payload of a binary asset; empty for a
+	// text file. Clients that only render text can ignore it, but a client
+	// that re-packs or re-materialises the skill must use it.
+	ContentBase64 string `json:"content_base64,omitempty"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 // SkillFileMetadataResponse is the file-listing shape: everything
@@ -257,7 +263,7 @@ func skillSummaryToResponse(
 }
 
 func skillFileToResponse(f db.SkillFile) SkillFileResponse {
-	return SkillFileResponse{
+	resp := SkillFileResponse{
 		ID:        uuidToString(f.ID),
 		SkillID:   uuidToString(f.SkillID),
 		Path:      f.Path,
@@ -265,6 +271,10 @@ func skillFileToResponse(f db.SkillFile) SkillFileResponse {
 		CreatedAt: timestampToString(f.CreatedAt),
 		UpdatedAt: timestampToString(f.UpdatedAt),
 	}
+	if len(f.BinaryContent) > 0 {
+		resp.ContentBase64 = base64.StdEncoding.EncodeToString(f.BinaryContent)
+	}
+	return resp
 }
 
 func skillFileMetadataToResponse(f db.ListSkillFileMetadataRow) SkillFileMetadataResponse {
@@ -298,8 +308,31 @@ type CreateSkillRequest struct {
 }
 
 type CreateSkillFileRequest struct {
-	Path    string `json:"path"`
+	Path string `json:"path"`
+	// Content is the file body for a text file. Empty when ContentBase64 is
+	// set.
 	Content string `json:"content"`
+	// ContentBase64 carries a binary file's exact bytes, base64-encoded. It is
+	// the only representation that survives the JSON hop unchanged: a raw
+	// string body would have every invalid UTF-8 byte rewritten to U+FFFD.
+	// Empty for text files.
+	ContentBase64 string `json:"content_base64,omitempty"`
+}
+
+// IsBinary reports whether the request carries a binary asset.
+func (r CreateSkillFileRequest) IsBinary() bool { return r.ContentBase64 != "" }
+
+// Bytes returns the file's exact bytes: the decoded base64 payload for a
+// binary asset, the content string otherwise. A malformed payload yields nil.
+func (r CreateSkillFileRequest) Bytes() []byte {
+	if !r.IsBinary() {
+		return []byte(r.Content)
+	}
+	data, err := base64.StdEncoding.DecodeString(r.ContentBase64)
+	if err != nil {
+		return nil
+	}
+	return data
 }
 
 type UpdateSkillRequest struct {
@@ -747,11 +780,7 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 			if skillpkg.IsReservedContentPath(f.Path) {
 				continue
 			}
-			sf, err := qtx.UpsertSkillFile(r.Context(), db.UpsertSkillFileParams{
-				SkillID: skill.ID,
-				Path:    sanitizeNullBytes(f.Path),
-				Content: sanitizeNullBytes(f.Content),
-			})
+			sf, err := qtx.UpsertSkillFile(r.Context(), skillFileWriteParams(skill.ID, f))
 			if err != nil {
 				slog.Warn("upsert skill file failed", append(logger.RequestAttrs(r), "error", err)...)
 				writeError(w, http.StatusInternalServerError, "failed to upsert skill file")
@@ -864,14 +893,20 @@ func validImportOnConflict(strategy string) bool {
 	return false
 }
 
-// Per-import bundle limits. These mirror the local-runtime importer so that
-// URL imports cannot smuggle in payloads that the rest of the stack would
-// reject. fetchRawFile enforces the per-file cap; importedSkill.addFile
-// enforces the bundle-wide caps.
+// Per-import bundle limits. These mirror the local-runtime importer and the
+// web packer (packages/core/skills/pack-archive.ts) so that no import path can
+// smuggle in a payload another path would reject. fetchRawFile enforces the
+// per-file cap; importedSkill.addFile enforces the bundle-wide caps.
+//
+// The caps are sized for binary assets (images, fonts, model files) rather than
+// for prose: 100 MiB per file and 200 MiB per bundle is what a single large
+// asset plus the skill's text needs. Memory is bounded by the per-file cap —
+// a file's bytes are held once while it is written — while the *archive* is
+// never held whole (it is read through zip.Reader over the spooled upload).
 const (
-	maxImportFileSize  = 1 << 20 // 1 MiB per file
-	maxImportTotalSize = 8 << 20 // 8 MiB per import bundle (sum of supporting files)
-	maxImportFileCount = 512     // max number of supporting files
+	maxImportFileSize  = 100 << 20 // 100 MiB per file
+	maxImportTotalSize = 200 << 20 // 200 MiB per import bundle (sum of supporting files)
+	maxImportFileCount = 512       // max number of supporting files
 )
 
 // importedSkill holds the data extracted from an external source.
@@ -885,8 +920,11 @@ type importedSkill struct {
 }
 
 type importedFile struct {
-	path    string
+	path string
+	// content is the body of a text file; empty when binary is non-nil.
 	content string
+	// binary is the exact byte payload of a binary asset; nil for a text file.
+	binary []byte
 }
 
 // errImportCapExceeded marks an error caused by a per-file or per-bundle cap.
@@ -954,23 +992,30 @@ func isCapError(err error) bool {
 // returns an error when either the file count or aggregate byte budget would
 // be exceeded so the caller fails the import instead of silently truncating.
 //
-// Binary files (images, fonts, archives) are silently skipped: their bytes
-// can't survive a PG TEXT column (SQLSTATE 22021), and they're reference
-// assets the agent never reads as text anyway. Logging the skip leaves a
-// breadcrumb if a user expected one of these to import.
-func (s *importedSkill) addFile(path, content string) error {
-	if skillpkg.IsLikelyBinaryFilePath(path) {
-		slog.Info("skill import: skipping binary file", "path", path, "size", len(content))
+// The bytes decide the representation, not the extension: a payload that is
+// valid UTF-8 without NUL is stored as text (which round-trips exactly),
+// anything else is stored as a binary asset. That is what keeps a png, a woff
+// or a .safetensors byte-identical instead of dropping it (pre-DO-375) or
+// handing back U+FFFD-corrupted text.
+func (s *importedSkill) addFile(path string, data []byte) error {
+	return s.addFileWithCaps(path, data, maxImportFileCount, maxImportTotalSize)
+}
+
+// addFileWithCaps is addFile with the limits as parameters, so the cap logic
+// can be exercised at a test-friendly scale instead of allocating 200 MiB.
+func (s *importedSkill) addFileWithCaps(path string, data []byte, maxFiles int, maxTotal int) error {
+	if len(s.files) >= maxFiles {
+		return fmt.Errorf("%w: import bundle exceeds %d file limit", errImportCapExceeded, maxFiles)
+	}
+	if s.bundleSize+len(data) > maxTotal {
+		return fmt.Errorf("%w: import bundle exceeds %d byte limit", errImportCapExceeded, maxTotal)
+	}
+	s.bundleSize += len(data)
+	if skillpkg.IsBinaryBytes(data) {
+		s.files = append(s.files, importedFile{path: path, binary: data})
 		return nil
 	}
-	if len(s.files) >= maxImportFileCount {
-		return fmt.Errorf("%w: import bundle exceeds %d file limit", errImportCapExceeded, maxImportFileCount)
-	}
-	if s.bundleSize+len(content) > maxImportTotalSize {
-		return fmt.Errorf("%w: import bundle exceeds %d byte limit", errImportCapExceeded, maxImportTotalSize)
-	}
-	s.bundleSize += len(content)
-	s.files = append(s.files, importedFile{path: path, content: content})
+	s.files = append(s.files, importedFile{path: path, content: string(data)})
 	return nil
 }
 
@@ -1306,9 +1351,6 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 	}
 
 	for _, fp := range filePaths {
-		if skillpkg.IsLikelyBinaryFilePath(fp) {
-			continue
-		}
 		fileURL := fmt.Sprintf("%s/skills/%s/file?path=%s", apiBase, url.PathEscape(slug), url.QueryEscape(fp))
 		if latestVersion != "" {
 			fileURL += "&version=" + url.QueryEscape(latestVersion)
@@ -1321,7 +1363,7 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 			result.content = string(body)
 			continue
 		}
-		if err := result.addFile(fp, string(body)); err != nil {
+		if err := result.addFile(fp, body); err != nil {
 			return nil, err
 		}
 	}
@@ -1673,7 +1715,7 @@ func addSupportingFilesViaCrawl(ctx context.Context, httpClient *http.Client, re
 			return fmt.Errorf("github import: %s: %w", entry.Path, err)
 		}
 		relPath := strings.TrimPrefix(entry.Path, basePath)
-		if err := result.addFile(relPath, string(body)); err != nil {
+		if err := result.addFile(relPath, body); err != nil {
 			return err
 		}
 	}
@@ -1856,9 +1898,9 @@ func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, re
 		if lowerBase == "skill.md" || lowerBase == "license" || lowerBase == "license.txt" || lowerBase == "license.md" {
 			continue
 		}
-		if skillpkg.IsLikelyBinaryFilePath(relPath) {
-			continue
-		}
+		// Binary assets are no longer filtered here: addFile decides text vs
+		// binary from the downloaded bytes and keeps both. The size caps below
+		// still apply to every eligible blob, binary included.
 		eligible = append(eligible, treeFile{repoPath: entry.Path, relPath: relPath, size: entry.size()})
 	}
 
@@ -1882,7 +1924,7 @@ func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, re
 	}
 
 	// Download concurrently, then append in the pre-sorted order.
-	contents := make([]string, len(eligible))
+	contents := make([][]byte, len(eligible))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(treeDownloadConcurrency)
 	for i, f := range eligible {
@@ -1892,7 +1934,7 @@ func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, re
 			if err != nil {
 				return fmt.Errorf("github import: %s: %w", f.repoPath, err)
 			}
-			contents[i] = string(body)
+			contents[i] = body
 			return nil
 		})
 	}
@@ -1931,9 +1973,8 @@ func collectGitHubFiles(ctx context.Context, httpClient *http.Client, entries []
 			continue
 		}
 		if entry.Type == "file" {
-			if skillpkg.IsLikelyBinaryFilePath(entry.Path) {
-				continue
-			}
+			// Binary assets are kept; addFile picks the representation from the
+			// downloaded bytes.
 			*out = append(*out, entry)
 		} else if entry.Type == "dir" {
 			// Fetch subdirectory contents
@@ -2758,6 +2799,13 @@ func importedSkillFileRequests(imported *importedSkill) []CreateSkillFileRequest
 		if !validateFilePath(f.path) {
 			continue
 		}
+		if f.binary != nil {
+			files = append(files, CreateSkillFileRequest{
+				Path:          f.path,
+				ContentBase64: base64.StdEncoding.EncodeToString(f.binary),
+			})
+			continue
+		}
 		files = append(files, CreateSkillFileRequest{
 			Path:    f.path,
 			Content: f.content,
@@ -2930,11 +2978,7 @@ func (h *Handler) UpsertSkillFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update skill")
 		return
 	}
-	sf, err := qtx.UpsertSkillFile(r.Context(), db.UpsertSkillFileParams{
-		SkillID: skill.ID,
-		Path:    sanitizeNullBytes(req.Path),
-		Content: sanitizeNullBytes(req.Content),
-	})
+	sf, err := qtx.UpsertSkillFile(r.Context(), skillFileWriteParams(skill.ID, req.CreateSkillFileRequest))
 	if err != nil {
 		slog.Warn("upsert skill file failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to upsert skill file")

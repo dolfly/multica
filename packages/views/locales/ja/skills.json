@@ -190,7 +190,8 @@
       "mode_aria": "ファイル表示",
       "mode_preview": "プレビュー",
       "mode_edit": "編集",
-      "mode_raw": "プレーンテキスト"
+      "mode_raw": "プレーンテキスト",
+      "binary_read_only": "バイナリファイル（読み取り専用）"
     },
     "versions": {
       "list_aria": "スキルのバージョン",

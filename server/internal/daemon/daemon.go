@@ -8181,7 +8181,11 @@ func skillRefKey(source, id string) string {
 func skillRefFromBundle(bundle SkillData) SkillRefData {
 	files := make([]skillbundle.File, 0, len(bundle.Files))
 	for _, file := range bundle.Files {
-		files = append(files, skillbundle.File{Path: file.Path, Content: file.Content})
+		files = append(files, skillbundle.File{
+			Path:          file.Path,
+			Content:       file.Content,
+			ContentBase64: file.ContentBase64,
+		})
 	}
 	manifest := skillbundle.BuildManifest(skillbundle.Skill{
 		ID:          bundle.ID,
@@ -11504,8 +11508,9 @@ func convertSkillsForEnv(skills []SkillData) []execenv.SkillContextForEnv {
 		}
 		for _, f := range s.Files {
 			result[i].Files = append(result[i].Files, execenv.SkillFileContextForEnv{
-				Path:    f.Path,
-				Content: f.Content,
+				Path:          f.Path,
+				Content:       f.Content,
+				ContentBase64: f.ContentBase64,
 			})
 		}
 	}

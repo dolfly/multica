@@ -7,11 +7,18 @@ import (
 )
 
 // Manual writes use the existing skill import limits for stored UTF-8 text.
+//
+// A binary asset counts its real (decoded) byte length, not the length of the
+// base64 text it travels as, so the cap means the same thing on every path.
 func validateSkillWriteBudget(content string, files []CreateSkillFileRequest) error {
-	contents := map[string]string{"SKILL.md": sanitizeNullBytes(content)}
+	contents := map[string][]byte{"SKILL.md": []byte(sanitizeNullBytes(content))}
 	for _, file := range files {
 		if !skillpkg.IsReservedContentPath(file.Path) {
-			contents[file.Path] = sanitizeNullBytes(file.Content)
+			if file.IsBinary() {
+				contents[file.Path] = file.Bytes()
+				continue
+			}
+			contents[file.Path] = []byte(sanitizeNullBytes(file.Content))
 		}
 	}
 	if len(contents)-1 > maxImportFileCount {
@@ -35,7 +42,11 @@ func validateSkillWriteBudget(content string, files []CreateSkillFileRequest) er
 func validateSkillResponseBudget(skill SkillWithFilesResponse) error {
 	files := make([]CreateSkillFileRequest, len(skill.Files))
 	for i, file := range skill.Files {
-		files[i] = CreateSkillFileRequest{Path: file.Path, Content: file.Content}
+		files[i] = CreateSkillFileRequest{
+			Path:          file.Path,
+			Content:       file.Content,
+			ContentBase64: file.ContentBase64,
+		}
 	}
 	return validateSkillWriteBudget(skill.Content, files)
 }

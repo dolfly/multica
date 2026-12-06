@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // buildTestZip packs the given path->content map into an in-memory zip and
@@ -271,18 +273,22 @@ func TestParseSkillArchive_RejectsCanonicalSupportingFileCollision(t *testing.T)
 	}
 }
 
-func TestParseSkillArchive_SkipsBinaryAssets(t *testing.T) {
-	data := buildTestZip(t, map[string]string{
-		"s/SKILL.md": testSkillMd,
-		"s/logo.png": "\x89PNG\x00binary",
-		"s/note.txt": "text",
+func TestParseSkillArchive_KeepsPngAsset(t *testing.T) {
+	png := []byte("\x89PNG\x00binary")
+	data := buildTestZipBytes(t, map[string][]byte{
+		"s/SKILL.md": []byte(testSkillMd),
+		"s/logo.png": png,
+		"s/note.txt": []byte("text"),
 	})
 	imported, err := parseSkillArchive(data, "s.skill")
 	if err != nil {
 		t.Fatalf("parseSkillArchive: %v", err)
 	}
-	if got := filePaths(imported); len(got) != 1 || got[0] != "note.txt" {
-		t.Errorf("files = %v, want [note.txt] (binary png dropped)", got)
+	if got := filePaths(imported); !equalStringSlices(got, []string{"logo.png", "note.txt"}) {
+		t.Errorf("files = %v, want [logo.png note.txt]", got)
+	}
+	if got, ok := binaryFile(imported, "logo.png"); !ok || !bytes.Equal(got, png) {
+		t.Errorf("logo.png = %v (ok=%v), want %v", got, ok, png)
 	}
 }
 
@@ -416,3 +422,177 @@ func TestImportSkill_ArchiveUploadRejectsNonZip(t *testing.T) {
 		t.Fatalf("status = %d, want 400: %s", w.Code, w.Body.String())
 	}
 }
+
+// buildTestZipBytes is buildTestZip for entries that are not valid UTF-8.
+func buildTestZipBytes(t *testing.T, entries map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, content := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("create entry %q: %v", name, err)
+		}
+		if _, err := w.Write(content); err != nil {
+			t.Fatalf("write entry %q: %v", name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// binaryFile returns a supporting file's exact bytes from an import result.
+func binaryFile(imported *importedSkill, path string) ([]byte, bool) {
+	for _, f := range imported.files {
+		if f.path == path {
+			return f.binary, true
+		}
+	}
+	return nil, false
+}
+
+// An archive carrying a png and a font must keep both byte-for-byte (DO-375).
+func TestParseSkillArchive_KeepsBinaryAssets(t *testing.T) {
+	png := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00, 0xff, 0xfe}
+	font := []byte{0x00, 0x01, 0x00, 0x00, 0xff, 0xd8}
+	data := buildTestZipBytes(t, map[string][]byte{
+		"docs/SKILL.md":        []byte(testSkillMd),
+		"docs/assets/logo.png": png,
+		"docs/fonts/Inter.ttf": font,
+		"docs/notes.md":        []byte("# notes\n"),
+	})
+
+	imported, err := parseSkillArchive(data, "docs.skill")
+	if err != nil {
+		t.Fatalf("parseSkillArchive: %v", err)
+	}
+
+	if got := filePaths(imported); !equalStringSlices(got, []string{"assets/logo.png", "fonts/Inter.ttf", "notes.md"}) {
+		t.Fatalf("paths = %v", got)
+	}
+	for path, want := range map[string][]byte{"assets/logo.png": png, "fonts/Inter.ttf": font} {
+		got, ok := binaryFile(imported, path)
+		if !ok {
+			t.Fatalf("%s missing from import", path)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("%s bytes = %v, want %v", path, got, want)
+		}
+	}
+	// The text file must stay text, not be reclassified as binary.
+	if content, _ := fileContent(imported, "notes.md"); content != "# notes\n" {
+		t.Errorf("notes.md content = %q", content)
+	}
+	if data, _ := binaryFile(imported, "notes.md"); data != nil {
+		t.Errorf("notes.md stored as binary, want text")
+	}
+}
+
+// A text file with an unlisted extension stays text; a binary blob with no
+// extension is still binary. The bytes decide, not the name.
+func TestParseSkillArchive_ClassifiesByContent(t *testing.T) {
+	blob := []byte{0xff, 0xfe, 0x00, 0x80}
+	data := buildTestZipBytes(t, map[string][]byte{
+		"SKILL.md":     []byte(testSkillMd),
+		"weights.bin":  blob,
+		"notes.fmt123": []byte("plain text\n"),
+	})
+
+	imported, err := parseSkillArchive(data, "s.skill")
+	if err != nil {
+		t.Fatalf("parseSkillArchive: %v", err)
+	}
+	if got, ok := binaryFile(imported, "weights.bin"); !ok || !bytes.Equal(got, blob) {
+		t.Errorf("weights.bin = %v (ok=%v), want %v", got, ok, blob)
+	}
+	if content, _ := fileContent(imported, "notes.fmt123"); content != "plain text\n" {
+		t.Errorf("notes.fmt123 = %q, want text", content)
+	}
+}
+
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// importedSkillFileRequests must carry binary assets as base64 so the JSON hop
+// to the client and the daemon cannot corrupt them.
+func TestImportedSkillFileRequests_CarriesBinaryAsBase64(t *testing.T) {
+	blob := []byte{0x89, 'P', 'N', 'G', 0x00, 0xff}
+	imported := &importedSkill{}
+	if err := imported.addFile("assets/logo.png", blob); err != nil {
+		t.Fatalf("addFile: %v", err)
+	}
+	if err := imported.addFile("notes.md", []byte("# notes\n")); err != nil {
+		t.Fatalf("addFile: %v", err)
+	}
+
+	files := importedSkillFileRequests(imported)
+	if len(files) != 2 {
+		t.Fatalf("files = %d, want 2", len(files))
+	}
+	byPath := map[string]CreateSkillFileRequest{}
+	for _, f := range files {
+		byPath[f.Path] = f
+	}
+	if got := byPath["assets/logo.png"].ContentBase64; got == "" {
+		t.Fatal("binary asset has no ContentBase64")
+	}
+	if !bytes.Equal(byPath["assets/logo.png"].Bytes(), blob) {
+		t.Errorf("decoded bytes = %v, want %v", byPath["assets/logo.png"].Bytes(), blob)
+	}
+	if byPath["notes.md"].IsBinary() {
+		t.Error("text file classified as binary")
+	}
+	if got := byPath["notes.md"].Content; got != "# notes\n" {
+		t.Errorf("notes.md content = %q", got)
+	}
+}
+
+// A malformed base64 payload must not be persisted as text (which would
+// silently corrupt the file); it is stored as an empty binary asset.
+func TestSkillFileWriteParams_MalformedBase64StaysBinary(t *testing.T) {
+	params := skillFileWriteParams(pgtype.UUID{}, CreateSkillFileRequest{
+		Path:          "assets/logo.png",
+		Content:       "corrupted text",
+		ContentBase64: "!!!not base64!!!",
+	})
+	if params.Content != "" {
+		t.Errorf("content = %q, want empty", params.Content)
+	}
+	if len(params.BinaryContent) != 0 {
+		t.Errorf("binary content = %v, want empty", params.BinaryContent)
+	}
+}
+
+// multipartUpload builds a multipart body carrying one file field.
+func multipartUpload(t *testing.T, filename string, content []byte) (*http.Request, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("file", filename)
+	if err != nil {
+		t.Fatalf("create form file: %v", err)
+	}
+	if _, err := fw.Write(content); err != nil {
+		t.Fatalf("write form file: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("close multipart writer: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/skills/import", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	return req, mw.FormDataContentType()
+}
+
+var _ = json.Marshal
+var _ = context.Background

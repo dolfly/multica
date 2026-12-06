@@ -202,7 +202,8 @@
       "mode_aria": "Visualização do arquivo",
       "mode_preview": "Pré-visualização",
       "mode_edit": "Editar",
-      "mode_raw": "Texto simples"
+      "mode_raw": "Texto simples",
+      "binary_read_only": "Arquivo binário (somente leitura)"
     },
     "versions": {
       "list_aria": "Versões da skill",

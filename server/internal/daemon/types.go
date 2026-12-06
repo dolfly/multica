@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/base64"
 	"encoding/json"
 
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
@@ -297,10 +298,28 @@ type SkillData struct {
 
 // SkillFileData represents a supporting file within a skill.
 type SkillFileData struct {
-	Path      string `json:"path"`
-	Content   string `json:"content"`
-	SHA256    string `json:"sha256,omitempty"`
-	SizeBytes int64  `json:"size_bytes,omitempty"`
+	Path string `json:"path"`
+	// Content is the body of a text file; empty when ContentBase64 is set.
+	Content string `json:"content"`
+	// ContentBase64 is the exact byte payload of a binary asset (base64).
+	// Empty for text files. A raw string body cannot carry binary: every
+	// invalid UTF-8 byte becomes U+FFFD on this hop.
+	ContentBase64 string `json:"content_base64,omitempty"`
+	SHA256        string `json:"sha256,omitempty"`
+	SizeBytes     int64  `json:"size_bytes,omitempty"`
+}
+
+// Bytes returns the file's exact bytes: the decoded base64 payload for a
+// binary asset, the content string otherwise. A malformed payload yields nil.
+func (f SkillFileData) Bytes() []byte {
+	if f.ContentBase64 == "" {
+		return []byte(f.Content)
+	}
+	data, err := base64.StdEncoding.DecodeString(f.ContentBase64)
+	if err != nil {
+		return nil
+	}
+	return data
 }
 
 type SkillRefData struct {

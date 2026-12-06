@@ -108,6 +108,7 @@ export function SkillFilesEditor({
   filePaths,
   selectedPath,
   selectedContent,
+  selectedIsBinary,
   mode,
   canEdit,
   addingFile,
@@ -126,6 +127,8 @@ export function SkillFilesEditor({
   filePaths: string[];
   selectedPath: string;
   selectedContent: string;
+  /** The open file is a binary asset with no editable text body. */
+  selectedIsBinary: boolean;
   mode: FileMode;
   canEdit: boolean;
   addingFile: boolean;
@@ -223,6 +226,11 @@ export function SkillFilesEditor({
           <span className="truncate font-mono text-caption text-muted-foreground">
             {selectedPath}
           </span>
+          {selectedIsBinary && (
+            <span className="shrink-0 rounded-xs bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">
+              {t(($) => $.detail.files.binary_read_only)}
+            </span>
+          )}
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {isMd && (
               // The second segment is named for what it does for THIS viewer:
@@ -257,7 +265,7 @@ export function SkillFilesEditor({
                 ))}
               </div>
             )}
-            {selectedPath !== SKILL_MD && canEdit && (
+            {selectedPath !== SKILL_MD && canEdit && !selectedIsBinary && (
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -285,7 +293,7 @@ export function SkillFilesEditor({
             path={selectedPath}
             content={selectedContent}
             mode={mode}
-            readOnly={!canEdit}
+            readOnly={!canEdit || selectedIsBinary}
             autoFocus={focusEditor}
             onChange={onContentChange}
             onFocusHandled={onFocusHandled}

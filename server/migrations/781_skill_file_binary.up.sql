@@ -1,0 +1,21 @@
+-- Binary supporting files for workspace skills (DO-375).
+--
+-- skill_file.content is TEXT NOT NULL, so a non-UTF-8 payload (png, jpg,
+-- woff, ...) cannot be stored there: PostgreSQL rejects it with SQLSTATE
+-- 22021, and the JSON hop between daemon and server rewrites every invalid
+-- byte to U+FFFD before it ever reaches the column. Both import paths
+-- therefore dropped binary assets, and a skill that references an image or a
+-- font came back without it.
+--
+-- binary_content holds those bytes instead. NULL means "text file": content
+-- carries the body and binary_content is unused. Non-NULL means "binary
+-- file": binary_content carries the exact bytes and content is the empty
+-- string. Exactly one of the two is populated, always by UpsertSkillFile,
+-- which is the only writer of this table.
+--
+-- BYTEA (not base64 in a TEXT column) keeps the stored bytes exact and avoids
+-- a 4/3 size inflation plus a decode step on every read. The wire format
+-- between server and daemon is still JSON, where the same bytes travel as
+-- base64 in content_base64 — see docs/skill-binary-assets.md.
+ALTER TABLE skill_file
+    ADD COLUMN binary_content BYTEA NULL;
