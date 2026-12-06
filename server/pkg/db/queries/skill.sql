@@ -96,9 +96,12 @@ ORDER BY skill_id, path ASC;
 -- one containing a bare backslash — a regex `\d+`, a Windows path, a LaTeX
 -- snippet — fails outright with "invalid input syntax for type bytea",
 -- turning an ordinary skill into a 500 on this endpoint.
+-- octet_length/sha256 run over binary_content when it is set, so a binary
+-- asset reports the size and hash of its real bytes rather than of the empty
+-- content placeholder. See migration 781.
 SELECT id, skill_id, path,
-       octet_length(content)::bigint AS size,
-       encode(sha256(convert_to(content, 'UTF8')), 'hex') AS content_hash,
+       octet_length(coalesce(binary_content, convert_to(content, 'UTF8')))::bigint AS size,
+       encode(sha256(coalesce(binary_content, convert_to(content, 'UTF8'))), 'hex') AS content_hash,
        created_at, updated_at
 FROM skill_file
 WHERE skill_id = $1
@@ -109,10 +112,14 @@ SELECT * FROM skill_file
 WHERE id = $1;
 
 -- name: UpsertSkillFile :one
-INSERT INTO skill_file (skill_id, path, content)
-VALUES ($1, $2, $3)
+-- binary_content is the discriminator: NULL stores a text file (content holds the
+-- body), non-NULL stores a binary file (content is empty). Both columns are
+-- always written together so a row can never carry a stale value in the unused one.
+INSERT INTO skill_file (skill_id, path, content, binary_content)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT (skill_id, path) DO UPDATE SET
     content = EXCLUDED.content,
+    binary_content = EXCLUDED.binary_content,
     updated_at = now()
 RETURNING *;
 

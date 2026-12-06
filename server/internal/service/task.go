@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -7779,7 +7780,11 @@ func (s *TaskService) skillsWithFiles(ctx context.Context, skills []db.Skill) ([
 	filesBySkill := make(map[string][]AgentSkillFileData, len(skills))
 	for _, f := range files {
 		id := util.UUIDToString(f.SkillID)
-		filesBySkill[id] = append(filesBySkill[id], AgentSkillFileData{Path: f.Path, Content: f.Content})
+		entry := AgentSkillFileData{Path: f.Path, Content: f.Content}
+		if len(f.BinaryContent) > 0 {
+			entry.ContentBase64 = base64.StdEncoding.EncodeToString(f.BinaryContent)
+		}
+		filesBySkill[id] = append(filesBySkill[id], entry)
 	}
 
 	result := make([]AgentSkillData, 0, len(skills))
@@ -7923,7 +7928,11 @@ func BuildAgentSkillBundles(skills []AgentSkillData) ([]AgentSkillData, []AgentS
 
 		files := make([]skillbundle.File, 0, len(skill.Files))
 		for _, file := range skill.Files {
-			files = append(files, skillbundle.File{Path: file.Path, Content: file.Content})
+			files = append(files, skillbundle.File{
+				Path:          file.Path,
+				Content:       file.Content,
+				ContentBase64: file.ContentBase64,
+			})
 		}
 		manifest := skillbundle.BuildManifest(skillbundle.Skill{
 			ID:          skill.ID,
@@ -7983,10 +7992,15 @@ type AgentSkillData struct {
 
 // AgentSkillFileData represents a supporting file within a skill.
 type AgentSkillFileData struct {
-	Path      string `json:"path"`
-	Content   string `json:"content"`
-	SHA256    string `json:"sha256,omitempty"`
-	SizeBytes int64  `json:"size_bytes,omitempty"`
+	Path string `json:"path"`
+	// Content is the body of a text file; empty when ContentBase64 is set.
+	Content string `json:"content"`
+	// ContentBase64 is the exact byte payload of a binary asset (base64).
+	// Empty for text files. It is the only field that survives the JSON hop to
+	// the daemon unchanged, so a binary asset has to use it.
+	ContentBase64 string `json:"content_base64,omitempty"`
+	SHA256        string `json:"sha256,omitempty"`
+	SizeBytes     int64  `json:"size_bytes,omitempty"`
 }
 
 type AgentSkillRefData struct {

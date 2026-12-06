@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -533,4 +534,63 @@ func TestTransferStatsKeepsHighWaterMark(t *testing.T) {
 		t.Error("nil TransferStats must still return a usable reader")
 	}
 	nilStats.observeResponseStarted()
+}
+
+// A bundle carrying a binary asset must stay self-consistent: the ref hash the
+// daemon computes has to validate the bundle it caches, and the reported size
+// must be the asset's real byte length (DO-375).
+func TestSkillRefFromBundleHashesBinaryAssets(t *testing.T) {
+	binary := []byte{0x89, 'P', 'N', 'G', 0x00, 0xff, 0xfe}
+	bundle := SkillData{
+		ID:      "skill-1",
+		Source:  skillbundle.SourceWorkspace,
+		Name:    "docs",
+		Content: "body",
+		Files: []SkillFileData{{
+			Path:          "assets/logo.png",
+			ContentBase64: base64.StdEncoding.EncodeToString(binary),
+		}},
+	}
+	ref := skillRefFromBundle(bundle)
+	if ref.FileCount != 1 {
+		t.Fatalf("file count = %d, want 1", ref.FileCount)
+	}
+	if want := int64(len("body") + len(binary)); ref.SizeBytes != want {
+		t.Errorf("ref size = %d, want %d", ref.SizeBytes, want)
+	}
+
+	bundle.Hash = ref.Hash
+	bundle.SizeBytes = ref.SizeBytes
+	bundle.Files[0].SHA256 = ref.Files[0].SHA256
+	bundle.Files[0].SizeBytes = ref.Files[0].SizeBytes
+	if !validateSkillBundle(ref, bundle) {
+		t.Fatal("validateSkillBundle rejected a self-consistent binary bundle")
+	}
+
+	// A corrupted base64 payload must not validate.
+	bundle.Files[0].ContentBase64 = "!!!not base64!!!"
+	if validateSkillBundle(ref, bundle) {
+		t.Fatal("validateSkillBundle accepted a bundle with malformed base64")
+	}
+}
+
+// The daemon's env conversion must carry the binary payload through to the
+// writer, not just the path.
+func TestConvertSkillsForEnvCarriesBinary(t *testing.T) {
+	skills := []SkillData{{
+		ID:      "skill-1",
+		Name:    "docs",
+		Content: "body",
+		Files: []SkillFileData{{
+			Path:          "assets/logo.png",
+			ContentBase64: base64.StdEncoding.EncodeToString([]byte{0x89, 0xff}),
+		}},
+	}}
+	converted := convertSkillsForEnv(skills)
+	if len(converted) != 1 || len(converted[0].Files) != 1 {
+		t.Fatalf("converted = %+v", converted)
+	}
+	if converted[0].Files[0].ContentBase64 == "" {
+		t.Fatal("binary payload dropped in conversion")
+	}
 }

@@ -342,22 +342,18 @@ func TestFetchFromSkillsSh_ResolvesRootLevelSkillMd(t *testing.T) {
 	if !strings.HasPrefix(result.content, "---\nname: huashu-design") {
 		t.Fatalf("SKILL.md content not populated, got %q", result.content)
 	}
-	// assets/logo.png is intentionally dropped by the binary-extension guard —
-	// PG TEXT columns can't store image bytes, and agents never read them as
-	// text. With tree-based enumeration the .png is filtered out from the tree
-	// metadata, so it is never even downloaded.
+	// A binary asset is imported like any other file: tree enumeration keeps
+	// it and the bytes are stored as a binary asset (DO-375).
 	gotPaths := importedFilePaths(result.files)
-	wantPaths := []string{"README.md"}
+	wantPaths := []string{"README.md", "assets/logo.png"}
 	if !equalStrings(gotPaths, wantPaths) {
 		t.Fatalf("files = %v, want %v", gotPaths, wantPaths)
 	}
+	if !containsString(*requests, "raw.githubusercontent.com /alchaincyf/huashu-design/master/assets/logo.png") {
+		t.Fatalf("binary asset must be downloaded, got %v", *requests)
+	}
 	if !containsString(*requests, "api.github.com /repos/alchaincyf/huashu-design/git/trees/master?recursive=1") {
 		t.Fatalf("expected recursive tree fetch, got %v", *requests)
-	}
-	for _, request := range *requests {
-		if request == "raw.githubusercontent.com /alchaincyf/huashu-design/master/assets/logo.png" {
-			t.Fatalf("binary asset must not be downloaded, got %v", *requests)
-		}
 	}
 }
 
@@ -1502,14 +1498,20 @@ func TestFetchRawFile_ReturnsErrorOnOversizedFile(t *testing.T) {
 }
 
 func TestImportedSkill_AddFileEnforcesBundleLimits(t *testing.T) {
+	// Limits are parameters rather than the production consts so the cap logic
+	// is exercised at a few bytes instead of allocating hundreds of MiB.
+	const (
+		testMaxFiles = 3
+		testMaxTotal = 16
+	)
 	t.Run("file count", func(t *testing.T) {
 		s := &importedSkill{}
-		for i := 0; i < maxImportFileCount; i++ {
-			if err := s.addFile("f", "x"); err != nil {
+		for i := 0; i < testMaxFiles; i++ {
+			if err := s.addFileWithCaps("f", []byte("x"), testMaxFiles, testMaxTotal); err != nil {
 				t.Fatalf("addFile %d: %v", i, err)
 			}
 		}
-		err := s.addFile("overflow", "x")
+		err := s.addFileWithCaps("overflow", []byte("x"), testMaxFiles, testMaxTotal)
 		if err == nil {
 			t.Fatal("expected file count cap error")
 		}
@@ -1519,16 +1521,30 @@ func TestImportedSkill_AddFileEnforcesBundleLimits(t *testing.T) {
 	})
 	t.Run("total bytes", func(t *testing.T) {
 		s := &importedSkill{}
-		big := strings.Repeat("y", maxImportTotalSize)
-		if err := s.addFile("a", big); err != nil {
+		big := bytes.Repeat([]byte("y"), testMaxTotal)
+		if err := s.addFileWithCaps("a", big, testMaxFiles, testMaxTotal); err != nil {
 			t.Fatalf("addFile at cap: %v", err)
 		}
-		err := s.addFile("b", "x")
+		err := s.addFileWithCaps("b", []byte("x"), testMaxFiles, testMaxTotal)
 		if err == nil {
 			t.Fatal("expected total bytes cap error")
 		}
 		if !isCapError(err) {
 			t.Fatalf("error %q must be a cap error", err.Error())
+		}
+	})
+	// A binary asset counts its real bytes, and a cap breach on a binary file
+	// aborts rather than dropping the file.
+	t.Run("binary counts real bytes", func(t *testing.T) {
+		s := &importedSkill{}
+		if err := s.addFileWithCaps("a.bin", bytes.Repeat([]byte{0xff}, testMaxTotal), testMaxFiles, testMaxTotal); err != nil {
+			t.Fatalf("addFile at cap: %v", err)
+		}
+		if s.bundleSize != testMaxTotal {
+			t.Fatalf("bundleSize = %d, want %d", s.bundleSize, testMaxTotal)
+		}
+		if err := s.addFileWithCaps("b.bin", []byte{0xff}, testMaxFiles, testMaxTotal); !isCapError(err) {
+			t.Fatalf("error %v must be a cap error", err)
 		}
 	})
 }

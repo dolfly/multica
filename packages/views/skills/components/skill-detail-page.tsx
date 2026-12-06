@@ -105,7 +105,13 @@ import { RefreshSkillDialog } from "./refresh-skill-dialog";
 import { SkillVersionsTab } from "./skill-versions-tab";
 import { useT } from "../../i18n";
 
-type DraftFile = { id?: string; path: string; content: string };
+type DraftFile = {
+  id?: string;
+  path: string;
+  content: string;
+  /** Exact bytes of a binary asset (base64); empty for a text file. */
+  contentBase64?: string;
+};
 
 /** The four editable fields, as one snapshot. */
 type SkillDraft = {
@@ -138,6 +144,9 @@ function toDraft(s: Skill): SkillDraft {
       id: f.id,
       path: f.path,
       content: f.content,
+      // A binary asset has no text body; carrying its base64 through the
+      // draft is what keeps an unrelated text edit from wiping it.
+      ...(f.content_base64 ? { contentBase64: f.content_base64 } : {}),
     })),
   };
 }
@@ -150,7 +159,11 @@ function toDraft(s: Skill): SkillDraft {
 function fileSignature(files: DraftFile[]): string {
   return JSON.stringify(
     files
-      .map((f) => ({ path: f.path, content: f.content }))
+      .map((f) => ({
+        path: f.path,
+        content: f.content,
+        content_base64: f.contentBase64 ?? "",
+      }))
       .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
   );
 }
@@ -566,6 +579,13 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
     for (const f of files) if (f.path.trim()) map.set(f.path, f.content);
     return map;
   }, [content, files]);
+
+  // A binary asset has no editable text body: the editor must not offer to
+  // type into one, or a save would replace the asset with whatever was typed.
+  const selectedIsBinary = useMemo(
+    () => files.some((f) => f.path === selectedPath && !!f.contentBase64),
+    [files, selectedPath],
+  );
   const filePaths = useMemo(() => Array.from(fileMap.keys()), [fileMap]);
   const selectedContent = fileMap.get(selectedPath) ?? "";
 
@@ -654,7 +674,13 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
         name: trimmedName,
         description: trimmedDesc,
         content,
-        files: files.filter((f) => f.path.trim()),
+        files: files
+          .filter((f) => f.path.trim())
+          .map((f) => ({
+            path: f.path,
+            content: f.content,
+            ...(f.contentBase64 ? { content_base64: f.contentBase64 } : {}),
+          })),
       };
       const updated = await api.updateSkill(skill.id, payload);
       qc.setQueryData(skillDetailOptions(wsId, skill.id).queryKey, updated);
@@ -1054,6 +1080,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
           filePaths={filePaths}
           selectedPath={selectedPath}
           selectedContent={selectedContent}
+          selectedIsBinary={selectedIsBinary}
           mode={fileMode}
           canEdit={canEdit}
           addingFile={addingFile}

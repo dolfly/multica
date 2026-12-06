@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -32,8 +33,13 @@ const (
 )
 
 type skillVersionFile struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
+	Path string `json:"path"`
+	// Content is the body of a text file; empty when ContentBase64 is set.
+	Content string `json:"content,omitempty"`
+	// ContentBase64 is the exact byte payload of a binary asset. Version rows
+	// are JSONB, so binary has to travel base64-encoded; without it a restore
+	// would silently drop every image and font in the skill.
+	ContentBase64 string `json:"content_base64,omitempty"`
 }
 
 type SkillVersionSummaryResponse struct {
@@ -119,6 +125,9 @@ func appendSkillVersion(ctx context.Context, qtx *db.Queries, skill db.Skill, re
 	snapshot := make([]skillVersionFile, len(files))
 	for i, f := range files {
 		snapshot[i] = skillVersionFile{Path: f.Path, Content: f.Content}
+		if len(f.BinaryContent) > 0 {
+			snapshot[i].ContentBase64 = base64.StdEncoding.EncodeToString(f.BinaryContent)
+		}
 	}
 	hash, err := skillVersionHash(skill.Name, skill.Description, skill.Content, snapshot)
 	if err != nil {
@@ -333,11 +342,11 @@ func (h *Handler) RestoreSkillVersion(w http.ResponseWriter, r *http.Request) {
 		if !validateFilePath(f.Path) || skillpkg.IsReservedContentPath(f.Path) {
 			continue
 		}
-		sf, err := qtx.UpsertSkillFile(r.Context(), db.UpsertSkillFileParams{
-			SkillID: skill.ID,
-			Path:    f.Path,
-			Content: f.Content,
-		})
+		sf, err := qtx.UpsertSkillFile(r.Context(), skillFileWriteParams(skill.ID, CreateSkillFileRequest{
+			Path:          f.Path,
+			Content:       f.Content,
+			ContentBase64: f.ContentBase64,
+		}))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to restore skill files")
 			return

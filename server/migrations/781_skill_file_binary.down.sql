@@ -1,0 +1,1 @@
+ALTER TABLE skill_file DROP COLUMN IF EXISTS binary_content;

@@ -111,17 +111,18 @@ describe("prepareSkillArchiveFromEntries", () => {
     });
   });
 
-  it("skips binary supporting files instead of failing the import", () => {
+  it("keeps binary supporting files instead of dropping them", async () => {
+    const icon = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
     const prepared = prepareSkillArchiveFromEntries([
       { relativePath: "skill/SKILL.md", data: bytes(SKILL_MD) },
-      {
-        relativePath: "skill/icon.png",
-        data: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
-      },
+      { relativePath: "skill/icon.png", data: icon },
     ]);
     expect(prepared.ok).toBe(true);
     if (!prepared.ok) return;
-    expect(prepared.preview.fileCount).toBe(1);
+    expect(prepared.preview.fileCount).toBe(2);
+    // The packed archive carries the exact bytes, not a text approximation.
+    const zip = new Uint8Array(await prepared.file.arrayBuffer());
+    expect(unzipStore(zip).get("skill/icon.png")).toEqual(icon);
   });
 });
 
@@ -180,7 +181,7 @@ function fileWithPath(
 }
 
 describe("prepareSkillArchiveFromPickerFiles", () => {
-  it("does not call arrayBuffer for ignored or oversized entries", async () => {
+  it("fails loudly on an oversized entry and does not read its bytes", async () => {
     const skill = fileWithPath("SKILL.md", "skill/SKILL.md", bytes(SKILL_MD));
     const ignored = fileWithPath(
       ".DS_Store",
@@ -203,26 +204,33 @@ describe("prepareSkillArchiveFromPickerFiles", () => {
         },
       },
     );
-    const binary = fileWithPath(
-      "icon.png",
-      "skill/icon.png",
-      new Uint8Array([0x89, 0x50]),
-      {
-        arrayBuffer: async () => {
-          throw new Error("should not read binary");
-        },
-      },
-    );
+    // A binary asset is read like any other member: it is part of the bundle.
+    const icon = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const binary = fileWithPath("icon.png", "skill/icon.png", icon);
 
+    // The oversized supporting file must fail the whole pack loudly rather
+    // than being silently dropped — a silent drop would produce a skill that
+    // looks fine until the missing asset breaks it at use time.
     const prepared = await prepareSkillArchiveFromPickerFiles([
       skill,
       ignored,
       oversized,
       binary,
     ]);
+    expect(prepared).toEqual({ ok: false, error: "too_large" });
+  });
+
+  it("packs a binary asset and reads its bytes", async () => {
+    const skill = fileWithPath("SKILL.md", "skill/SKILL.md", bytes(SKILL_MD));
+    const icon = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const binary = fileWithPath("icon.png", "skill/icon.png", icon);
+
+    const prepared = await prepareSkillArchiveFromPickerFiles([skill, binary]);
     expect(prepared.ok).toBe(true);
     if (!prepared.ok) return;
-    expect(prepared.preview.fileCount).toBe(1);
+    expect(prepared.preview.fileCount).toBe(2);
+    const zip = new Uint8Array(await prepared.file.arrayBuffer());
+    expect(unzipStore(zip).get("skill/icon.png")).toEqual(icon);
   });
 });
 
@@ -347,7 +355,9 @@ describe("discoverSkillArchivesFromPickerFiles", () => {
       ["skills/large/", "too_large"],
       ["skills/unreadable/", "unreadable"],
     ]);
-    expect(result.items[1]!.preview.fileCount).toBe(2);
+    // SKILL.md + doc.md + icon.png: a binary asset counts toward the bundle
+    // like any other member, but discovery still reads no file bodies.
+    expect(result.items[1]!.preview.fileCount).toBe(3);
     expect(read).toHaveBeenCalledTimes(1);
   });
   it("applies the bundle byte limit per root", async () => {

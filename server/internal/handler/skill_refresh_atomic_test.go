@@ -91,7 +91,8 @@ func TestRefreshSkill_GitHubBundleIsAtomic(t *testing.T) {
 					case "root null":
 						fmt.Fprint(w, "null")
 					default:
-						entries := []githubContentEntry{{Name: "refs", Path: "skills/foo/refs", Type: "dir"}, {Name: "image.png", Path: "skills/foo/image.png", Type: "file"}}
+						entries := []githubContentEntry{{Name: "refs", Path: "skills/foo/refs", Type: "dir"}, {Name: "image.png", Path: "skills/foo/image.png", Type: "file",
+							DownloadURL: "https://raw.githubusercontent.com/acme/skills/main/skills/foo/image.png"}}
 						if tc.submodule {
 							// Directory listings report submodules as type "file" with a
 							// null download_url and a git_url pointing at a tree.
@@ -117,6 +118,9 @@ func TestRefreshSkill_GitHubBundleIsAtomic(t *testing.T) {
 					}
 				case strings.HasSuffix(r.URL.Path, "/SKILL.md"):
 					fmt.Fprint(w, "---\nname: foo\ndescription: refreshed\n---\n# Refreshed")
+				case strings.HasSuffix(r.URL.Path, "/image.png"):
+					// A binary asset is imported like any other file (DO-375).
+					w.Write([]byte("\x89PNG\r\n\x1a\n\xff\xfe"))
 				case strings.HasSuffix(r.URL.Path, "/refs/guide.md"):
 					if tc.fileStatus != 0 {
 						w.WriteHeader(tc.fileStatus)
@@ -145,8 +149,19 @@ func TestRefreshSkill_GitHubBundleIsAtomic(t *testing.T) {
 			} else {
 				var response SkillWithFilesResponse
 				testutil.Call(t, testHandler.RefreshSkill, request(skill)).Want(200).JSON(&response)
-				if response.CreatedBy == nil || *response.CreatedBy != userID || response.Content != "---\nname: foo\ndescription: refreshed\n---\n# Refreshed" || len(response.Files) != 1 || response.Files[0].Path != "refs/guide.md" || response.Files[0].Content != "fresh guide" {
+				if response.CreatedBy == nil || *response.CreatedBy != userID || response.Content != "---\nname: foo\ndescription: refreshed\n---\n# Refreshed" || len(response.Files) != 2 {
 					t.Fatalf("incomplete or incorrectly authorized refresh: %+v", response)
+				}
+				byPath := map[string]SkillFileResponse{}
+				for _, f := range response.Files {
+					byPath[f.Path] = f
+				}
+				if got := byPath["refs/guide.md"]; got.Content != "fresh guide" {
+					t.Fatalf("refs/guide.md = %+v, want fresh guide", got)
+				}
+				// The png must come back as the exact bytes, base64-encoded.
+				if got := byPath["image.png"]; got.ContentBase64 == "" || got.Content != "" {
+					t.Fatalf("image.png = %+v, want a binary asset", got)
 				}
 				var bound bool
 				dbfx.QueryRow(t, "SELECT EXISTS(SELECT 1 FROM agent_skill WHERE agent_id=$1 AND skill_id=$2)", agent, skill).Scan(&bound)

@@ -4,6 +4,7 @@
 package execenv
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -283,8 +284,26 @@ type SkillContextForEnv struct {
 
 // SkillFileContextForEnv represents a supporting file within a skill.
 type SkillFileContextForEnv struct {
-	Path    string
+	Path string
+	// Content is the body of a text file; empty when ContentBase64 is set.
 	Content string
+	// ContentBase64 is the exact byte payload of a binary asset (base64).
+	// Empty for text files.
+	ContentBase64 string
+}
+
+// Bytes returns the file's exact bytes: the decoded base64 payload for a
+// binary asset, the content string otherwise. A malformed payload yields nil,
+// which callers surface as an error rather than writing a corrupt file.
+func (f SkillFileContextForEnv) Bytes() ([]byte, error) {
+	if f.ContentBase64 == "" {
+		return []byte(f.Content), nil
+	}
+	data, err := base64.StdEncoding.DecodeString(f.ContentBase64)
+	if err != nil {
+		return nil, fmt.Errorf("skill file %q has invalid base64 content: %w", f.Path, err)
+	}
+	return data, nil
 }
 
 // Environment represents a prepared, isolated execution environment.

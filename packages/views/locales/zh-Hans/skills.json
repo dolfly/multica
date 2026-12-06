@@ -190,7 +190,8 @@
       "mode_aria": "文件视图",
       "mode_preview": "预览",
       "mode_edit": "编辑",
-      "mode_raw": "纯文本"
+      "mode_raw": "纯文本",
+      "binary_read_only": "二进制文件（只读）"
     },
     "versions": {
       "list_aria": "skill 版本",

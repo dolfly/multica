@@ -78,7 +78,11 @@ func prepareQwenpawWorkspace(qwenpawWorkspace string, workspaceSkills []SkillCon
 			if err := os.MkdirAll(filepath.Dir(fpath), 0o755); err != nil {
 				return fmt.Errorf("create dir for skill file %q: %w", f.Path, err)
 			}
-			if err := os.WriteFile(fpath, []byte(f.Content), 0o644); err != nil {
+			data, derr := f.Bytes()
+			if derr != nil {
+				return derr
+			}
+			if err := os.WriteFile(fpath, data, 0o644); err != nil {
 				return fmt.Errorf("write skill file %q: %w", f.Path, err)
 			}
 		}

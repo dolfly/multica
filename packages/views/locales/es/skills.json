@@ -200,7 +200,8 @@
       "mode_aria": "Vista del archivo",
       "mode_preview": "Vista previa",
       "mode_edit": "Editar",
-      "mode_raw": "Texto plano"
+      "mode_raw": "Texto plano",
+      "binary_read_only": "Archivo binario (solo lectura)"
     },
     "toast_saved_version": "Guardado como v{{version}}",
     "toast_view_history": "Ver historial",

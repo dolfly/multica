@@ -47,3 +47,29 @@ func TestIsLikelyBinaryFilePath(t *testing.T) {
 		}
 	}
 }
+
+func TestIsBinaryBytes(t *testing.T) {
+	tests := []struct {
+		name string
+		data []byte
+		want bool
+	}{
+		{"empty", nil, false},
+		{"ascii text", []byte("# Notes\n"), false},
+		{"valid utf8 accents", []byte("Contém acentos e emoji 🎉"), false},
+		// Valid UTF-8 but with a NUL: UTF-16LE text is the realistic case, and
+		// the server-side write path strips NUL bytes.
+		{"valid utf8 with nul", []byte("H\x00e\x00l\x00l\x00o\x00"), true},
+		{"invalid utf8", []byte("\xff\xfe\x00\x01payload\x80\x81"), true},
+		{"png magic", []byte("\x89PNG\r\n\x1a\n"), true},
+		{" lone continuation byte", []byte{0x80}, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsBinaryBytes(tt.data); got != tt.want {
+				t.Errorf("IsBinaryBytes(%q) = %v, want %v", tt.data, got, tt.want)
+			}
+		})
+	}
+}

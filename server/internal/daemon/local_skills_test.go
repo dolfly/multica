@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1235,10 +1236,55 @@ func TestLoadRuntimeLocalSkillBundle_ProviderNonDirFallsThrough(t *testing.T) {
 // invalidUTF8Docx is a .docx prefix (PK zip magic) followed by bytes that are
 // not valid UTF-8. Carrying this through SkillFileData.Content is exactly the
 // corruption in #7143: encoding/json rewrites each invalid byte to U+FFFD, so
-// the file written back into the task environment no longer opens.
+// the file written back into the task environment no longer opens. It has to
+// travel as ContentBase64 instead.
 const invalidUTF8Docx = "PK\x03\x04\x14\x00\x06\x00\xff\xfe\x80\x81payload"
 
-func TestCollectLocalSkillFiles_SkipsBinarySupportingFiles(t *testing.T) {
+// invalidUTF8Bytes carries no listed binary extension's magic — it exists to
+// prove the content-level check, not the extension list, is what classifies it.
+const invalidUTF8Bytes = "\xff\xfe\x00\x01payload\x80\x81"
+
+// validUTF8WithNUL is UTF-16LE encoding of "Hello": every byte is a valid
+// single-byte UTF-8 sequence (printable ASCII or NUL), so utf8.Valid alone
+// would accept it — multica-eve's review on #7175 flagged this as a
+// realistic byte-integrity hole: the server-side import path
+// (server/internal/handler/skill_create.go's sanitizeNullBytes) strips every
+// 0x00, so a file like this still comes back different from what went in. It
+// is binary for storage purposes and must round-trip through base64.
+const validUTF8WithNUL = "H\x00e\x00l\x00l\x00o\x00"
+
+// binaryPaths is every supporting path in the fixture below, in walk order.
+var binaryFixturePaths = []string{
+	"assets/logo.png",
+	"references/notes.md",
+	"references/report.docx",
+}
+
+func assertCollectedPaths(t *testing.T, files []SkillFileData, want []string) {
+	t.Helper()
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, f.Path)
+	}
+	if !reflect.DeepEqual(paths, want) {
+		t.Fatalf("collected paths = %v, want %v", paths, want)
+	}
+}
+
+// decodeBase64 is a test helper that fails the test on a malformed payload.
+func decodeBase64(t *testing.T, value string) []byte {
+	t.Helper()
+	data, err := base64.StdEncoding.DecodeString(value)
+	if err != nil {
+		t.Fatalf("decode base64 %q: %v", value, err)
+	}
+	return data
+}
+
+// A binary supporting file must survive the runtime-local sync byte-for-byte.
+// It used to be dropped here, which is why a skill with an image or a font
+// arrived at the server incomplete (DO-375).
+func TestCollectLocalSkillFiles_KeepsBinarySupportingFiles(t *testing.T) {
 	root := t.TempDir()
 	skillDir := writeTestLocalSkill(t, root, "docs", map[string]string{
 		"SKILL.md":               "---\nname: docs\n---\nbody\n",
@@ -1252,28 +1298,44 @@ func TestCollectLocalSkillFiles_SkipsBinarySupportingFiles(t *testing.T) {
 		t.Fatalf("collectLocalSkillFiles: %v", err)
 	}
 
-	paths := make([]string, 0, len(files))
-	for _, f := range files {
-		paths = append(paths, f.Path)
-	}
-	want := []string{"references/notes.md"}
-	if !reflect.DeepEqual(paths, want) {
-		t.Fatalf("collected paths = %v, want %v", paths, want)
-	}
+	assertCollectedPaths(t, files, binaryFixturePaths)
 
-	// The text file that survives must survive byte-for-byte.
-	if files[0].Content != "# notes\n" {
-		t.Errorf("text content = %q, want %q", files[0].Content, "# notes\n")
+	byPath := make(map[string]SkillFileData, len(files))
+	for _, f := range files {
+		byPath[f.Path] = f
+	}
+	// The text file keeps its body in Content and has no base64 payload.
+	if got := byPath["references/notes.md"].Content; got != "# notes\n" {
+		t.Errorf("notes.md content = %q, want %q", got, "# notes\n")
+	}
+	if byPath["references/notes.md"].ContentBase64 != "" {
+		t.Errorf("notes.md ContentBase64 = %q, want empty", byPath["references/notes.md"].ContentBase64)
+	}
+	// The binary files carry their exact bytes in ContentBase64.
+	for path, want := range map[string]string{
+		"references/report.docx": invalidUTF8Docx,
+		"assets/logo.png":        "\x89PNG\r\n\x1a\n\x00\x00\x00",
+	} {
+		got := byPath[path]
+		if got.Content != "" {
+			t.Errorf("%s Content = %q, want empty", path, got.Content)
+		}
+		if data := decodeBase64(t, got.ContentBase64); string(data) != want {
+			t.Errorf("%s bytes = %q, want %q", path, data, want)
+		}
+		if len(got.Bytes()) != len(want) {
+			t.Errorf("%s Bytes() length = %d, want %d", path, len(got.Bytes()), len(want))
+		}
 	}
 }
 
-func TestCollectLocalSkillFiles_BinarySkipIsConsistentAcrossPasses(t *testing.T) {
+func TestCollectLocalSkillFiles_BinaryClassificationIsConsistentAcrossPasses(t *testing.T) {
 	// Discovery reports the bundle with includeContent=false and sync uploads
-	// it with includeContent=true. If only one pass skipped binary files the
-	// two would disagree on what the bundle contains. This must hold both for
-	// a listed binary extension and for one caught only by the content-level
-	// UTF-8 check — the discovery pass has to actually read the file to make
-	// the same call the sync pass makes.
+	// it with includeContent=true. If only one pass classified binary files
+	// differently the two would disagree on what the bundle contains. This
+	// must hold both for a listed binary extension and for one caught only by
+	// the content-level check — the discovery pass has to actually read the
+	// file to make the same call the sync pass makes.
 	root := t.TempDir()
 	skillDir := writeTestLocalSkill(t, root, "docs", map[string]string{
 		"SKILL.md":                  "---\nname: docs\n---\nbody\n",
@@ -1302,20 +1364,23 @@ func TestCollectLocalSkillFiles_BinarySkipIsConsistentAcrossPasses(t *testing.T)
 	if !reflect.DeepEqual(listedPaths, syncedPaths) {
 		t.Fatalf("discovery pass = %v, sync pass = %v; passes must agree", listedPaths, syncedPaths)
 	}
-	want := []string{"references/notes.md"}
+	want := []string{"references/notes.md", "references/report.docx", "weights/model.safetensors"}
 	if !reflect.DeepEqual(listedPaths, want) {
 		t.Fatalf("collected paths = %v, want %v", listedPaths, want)
 	}
+	// Discovery carries no bodies at all; sync carries text as text and binary
+	// as base64.
+	for _, f := range listed {
+		if f.Content != "" || f.ContentBase64 != "" {
+			t.Errorf("discovery file %s carries a body", f.Path)
+		}
+	}
 }
 
-// invalidUTF8Bytes carries no listed binary extension's magic — it exists to
-// prove the content-level check, not the extension list, is what catches it.
-const invalidUTF8Bytes = "\xff\xfe\x00\x01payload\x80\x81"
-
-// Bohan-J's review on #7175: the extension blacklist alone doesn't close the
-// root cause. A binary file with an unlisted extension must still be caught
-// by the content-level utf8.Valid check.
-func TestCollectLocalSkillFiles_SkipsUnlistedBinaryExtension(t *testing.T) {
+// Bohan-J's review on #7175: the extension blacklist alone doesn't classify
+// the root cause. A binary file with an unlisted extension must be classified
+// by the content-level check and kept as a binary asset.
+func TestCollectLocalSkillFiles_KeepsUnlistedBinaryExtension(t *testing.T) {
 	root := t.TempDir()
 	skillDir := writeTestLocalSkill(t, root, "docs", map[string]string{
 		"SKILL.md":                  "---\nname: docs\n---\nbody\n",
@@ -1330,18 +1395,20 @@ func TestCollectLocalSkillFiles_SkipsUnlistedBinaryExtension(t *testing.T) {
 		t.Fatalf("collectLocalSkillFiles: %v", err)
 	}
 
-	paths := make([]string, 0, len(files))
+	want := []string{"blob.bin", "data/table.parquet", "references/notes.md", "weights/model.safetensors"}
+	assertCollectedPaths(t, files, want)
 	for _, f := range files {
-		paths = append(paths, f.Path)
-	}
-	want := []string{"references/notes.md"}
-	if !reflect.DeepEqual(paths, want) {
-		t.Fatalf("collected paths = %v, want %v — an unlisted binary extension must still be caught by the content check", paths, want)
+		if f.Path == "references/notes.md" {
+			continue
+		}
+		if data := decodeBase64(t, f.ContentBase64); string(data) != invalidUTF8Bytes {
+			t.Errorf("%s bytes = %q, want %q", f.Path, data, invalidUTF8Bytes)
+		}
 	}
 }
 
-// A binary file with no extension at all must be caught the same way.
-func TestCollectLocalSkillFiles_SkipsInvalidUTF8WithNoExtension(t *testing.T) {
+// A binary file with no extension at all must be classified the same way.
+func TestCollectLocalSkillFiles_KeepsInvalidUTF8WithNoExtension(t *testing.T) {
 	root := t.TempDir()
 	skillDir := writeTestLocalSkill(t, root, "docs", map[string]string{
 		"SKILL.md":            "---\nname: docs\n---\nbody\n",
@@ -1354,27 +1421,21 @@ func TestCollectLocalSkillFiles_SkipsInvalidUTF8WithNoExtension(t *testing.T) {
 		t.Fatalf("collectLocalSkillFiles: %v", err)
 	}
 
-	paths := make([]string, 0, len(files))
+	assertCollectedPaths(t, files, []string{"references/README", "references/notes.md"})
 	for _, f := range files {
-		paths = append(paths, f.Path)
-	}
-	want := []string{"references/notes.md"}
-	if !reflect.DeepEqual(paths, want) {
-		t.Fatalf("collected paths = %v, want %v — a no-extension binary file must still be caught by the content check", paths, want)
+		if f.Path != "references/README" {
+			continue
+		}
+		if data := decodeBase64(t, f.ContentBase64); string(data) != invalidUTF8Bytes {
+			t.Errorf("README bytes = %q, want %q", data, invalidUTF8Bytes)
+		}
 	}
 }
 
-// validUTF8WithNUL is UTF-16LE encoding of "Hello": every byte is a valid
-// single-byte UTF-8 sequence (printable ASCII or NUL), so utf8.Valid alone
-// would accept it — multica-eve's review on #7175 flagged this as a
-// realistic byte-integrity hole: the server-side import path
-// (server/internal/handler/skill_create.go's sanitizeNullBytes) strips every
-// 0x00, so a file like this still comes back different from what went in.
-const validUTF8WithNUL = "H\x00e\x00l\x00l\x00o\x00"
-
-// A file with an unlisted extension that is valid UTF-8 but contains an
-// embedded NUL must still be caught — utf8.Valid alone is not sufficient.
-func TestCollectLocalSkillFiles_SkipsUnlistedExtensionWithEmbeddedNUL(t *testing.T) {
+// A file that is valid UTF-8 but contains an embedded NUL must be kept as a
+// binary asset — utf8.Valid alone is not sufficient, because the server-side
+// write path strips NUL bytes.
+func TestCollectLocalSkillFiles_KeepsUnlistedExtensionWithEmbeddedNUL(t *testing.T) {
 	root := t.TempDir()
 	skillDir := writeTestLocalSkill(t, root, "docs", map[string]string{
 		"SKILL.md":            "---\nname: docs\n---\nbody\n",
@@ -1387,19 +1448,20 @@ func TestCollectLocalSkillFiles_SkipsUnlistedExtensionWithEmbeddedNUL(t *testing
 		t.Fatalf("collectLocalSkillFiles: %v", err)
 	}
 
-	paths := make([]string, 0, len(files))
+	assertCollectedPaths(t, files, []string{"references/notes.md", "weights/model.dat"})
 	for _, f := range files {
-		paths = append(paths, f.Path)
-	}
-	want := []string{"references/notes.md"}
-	if !reflect.DeepEqual(paths, want) {
-		t.Fatalf("collected paths = %v, want %v — valid UTF-8 with an embedded NUL must still be caught", paths, want)
+		if f.Path != "weights/model.dat" {
+			continue
+		}
+		if data := decodeBase64(t, f.ContentBase64); string(data) != validUTF8WithNUL {
+			t.Errorf("model.dat bytes = %q, want %q", data, validUTF8WithNUL)
+		}
 	}
 }
 
 // A no-extension file with the same valid-UTF-8-but-NUL-containing content
-// must be caught the same way.
-func TestCollectLocalSkillFiles_SkipsNoExtensionWithEmbeddedNUL(t *testing.T) {
+// must be classified the same way.
+func TestCollectLocalSkillFiles_KeepsNoExtensionWithEmbeddedNUL(t *testing.T) {
 	root := t.TempDir()
 	skillDir := writeTestLocalSkill(t, root, "docs", map[string]string{
 		"SKILL.md":             "---\nname: docs\n---\nbody\n",
@@ -1412,13 +1474,14 @@ func TestCollectLocalSkillFiles_SkipsNoExtensionWithEmbeddedNUL(t *testing.T) {
 		t.Fatalf("collectLocalSkillFiles: %v", err)
 	}
 
-	paths := make([]string, 0, len(files))
+	assertCollectedPaths(t, files, []string{"references/UTF16NAME", "references/notes.md"})
 	for _, f := range files {
-		paths = append(paths, f.Path)
-	}
-	want := []string{"references/notes.md"}
-	if !reflect.DeepEqual(paths, want) {
-		t.Fatalf("collected paths = %v, want %v — a no-extension file with an embedded NUL must still be caught", paths, want)
+		if f.Path != "references/UTF16NAME" {
+			continue
+		}
+		if data := decodeBase64(t, f.ContentBase64); string(data) != validUTF8WithNUL {
+			t.Errorf("UTF16NAME bytes = %q, want %q", data, validUTF8WithNUL)
+		}
 	}
 }
 

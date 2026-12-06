@@ -1,13 +1,13 @@
 import { parseFrontmatter, skillImportReconciliationName } from "./frontmatter";
 
 /** Mirrors server/internal/handler maxImportFileSize. */
-export const MAX_SKILL_FILE_BYTES = 1 << 20; // 1 MiB
+export const MAX_SKILL_FILE_BYTES = 100 << 20; // 100 MiB
 /** Mirrors server/internal/handler maxImportTotalSize (supporting files). */
-export const MAX_SKILL_BUNDLE_BYTES = 8 << 20; // 8 MiB
+export const MAX_SKILL_BUNDLE_BYTES = 200 << 20; // 200 MiB
 /** Mirrors server/internal/handler maxImportFileCount. */
 export const MAX_SKILL_FILE_COUNT = 512;
 /** Mirrors server/internal/handler maxImportArchiveUploadSize. */
-export const MAX_SKILL_ARCHIVE_BYTES = 16 << 20; // 16 MiB
+export const MAX_SKILL_ARCHIVE_BYTES = 256 << 20; // 256 MiB
 
 const SKILL_MD = "skill.md";
 
@@ -189,8 +189,14 @@ export function selectSkillArchiveMembers(
       selected.push(file);
       continue;
     }
-    if (isLikelyBinaryFilePath(rel)) continue;
-    if (file.size > MAX_SKILL_FILE_BYTES) continue;
+    // Binary assets are packed, not dropped: the archive is a byte container,
+    // so an image or a font survives the round trip. Dropping them here is
+    // what made a skill imported from a local folder lose its assets. A file
+    // over the per-file cap is a loud error, not a skip — silently leaving it
+    // out would produce an incomplete skill that looks fine until use time.
+    if (file.size > MAX_SKILL_FILE_BYTES) {
+      return { ok: false, error: "too_large" };
+    }
     supportingCount += 1;
     if (supportingCount > MAX_SKILL_FILE_COUNT) {
       return { ok: false, error: "too_many_files" };
@@ -470,68 +476,6 @@ export function isIgnoredArchiveEntry(rel: string): boolean {
   }
   const base = (segments[segments.length - 1] ?? "").toLowerCase();
   return base === "license" || base === "license.md" || base === "license.txt";
-}
-
-export function isLikelyBinaryFilePath(path: string): boolean {
-  const ext = extensionOf(path);
-  switch (ext) {
-    case ".png":
-    case ".jpg":
-    case ".jpeg":
-    case ".gif":
-    case ".webp":
-    case ".bmp":
-    case ".tiff":
-    case ".ico":
-    case ".heic":
-    case ".ttf":
-    case ".otf":
-    case ".woff":
-    case ".woff2":
-    case ".eot":
-    case ".zip":
-    case ".gz":
-    case ".tar":
-    case ".bz2":
-    case ".7z":
-    case ".rar":
-    case ".pdf":
-    case ".docx":
-    case ".xlsx":
-    case ".pptx":
-    case ".doc":
-    case ".xls":
-    case ".ppt":
-    case ".mp3":
-    case ".mp4":
-    case ".wav":
-    case ".avi":
-    case ".mov":
-    case ".webm":
-    case ".m4a":
-    case ".flac":
-    case ".exe":
-    case ".dll":
-    case ".so":
-    case ".dylib":
-    case ".class":
-    case ".jar":
-    case ".wasm":
-    case ".db":
-    case ".sqlite":
-    case ".sqlite3":
-    case ".pyc":
-      return true;
-    default:
-      return false;
-  }
-}
-
-function extensionOf(path: string): string {
-  const base = path.split("/").pop() ?? path;
-  const i = base.lastIndexOf(".");
-  if (i <= 0) return "";
-  return base.slice(i).toLowerCase();
 }
 
 function stripArchiveExtension(name: string): string {

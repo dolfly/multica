@@ -89,7 +89,9 @@ func TestSkillWriteEndpointsEnforceResultingBundleBudget(t *testing.T) {
 				files[i] = CreateSkillFileRequest{Path: fmt.Sprintf("references/%d.md", i)}
 			}
 			if limit == "total bytes" {
-				files = files[:8]
+				// Fill the bundle cap exactly: maxImportTotalSize / maxImportFileSize
+				// files of the per-file cap each.
+				files = files[:maxImportTotalSize/maxImportFileSize]
 				for i := range files {
 					files[i].Content = strings.Repeat("x", maxImportFileSize)
 				}
