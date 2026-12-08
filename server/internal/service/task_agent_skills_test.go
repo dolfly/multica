@@ -116,7 +116,7 @@ func skillRow(id pgtype.UUID, name, description, content string) []any {
 func skillFileRow(skillID pgtype.UUID, path, content string) []any {
 	return []any{
 		testUUID(0xF1), skillID, path, content,
-		pgtype.Timestamptz{}, pgtype.Timestamptz{},
+		pgtype.Timestamptz{}, pgtype.Timestamptz{}, []byte(nil),
 	}
 }
 
