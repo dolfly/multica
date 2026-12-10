@@ -351,6 +351,7 @@ func TestRefreshSkill_UpstreamGoneReturns502(t *testing.T) {
 }
 
 func TestRefreshSkill_CapExceededReturns413(t *testing.T) {
+	withTinyImportCaps(t)
 	if testHandler == nil {
 		t.Skip("database not available")
 	}

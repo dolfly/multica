@@ -240,8 +240,9 @@ func buildTestZipWithOversizedEntry(t *testing.T) []byte {
 // import with a 413 and leave no partial skill behind — silently dropping the
 // asset (and returning 201) is exactly the pre-DO-375 defect (DO-375 rework).
 func TestImportSkillArchiveRejectsOversizedFile(t *testing.T) {
+	withTinyImportCaps(t)
 	if testing.Short() {
-		t.Skip("decompresses a 100 MiB entry")
+		t.Skip("decompresses an entry just over the per-file cap")
 	}
 	data := buildTestZipWithOversizedEntry(t)
 	req, _ := multipartUpload(t, "oversize.skill", data)

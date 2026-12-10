@@ -516,7 +516,7 @@ func TestFetchFromSkillsSh_TreeTotalByteCapFailsFast(t *testing.T) {
 		tree = append(tree, githubTreeEntry{
 			Path: fmt.Sprintf("skills/foo/big-%d.md", i),
 			Type: "blob",
-			Size: maxImportFileSize,
+			Size: int64(maxImportFileSize),
 		})
 	}
 
@@ -1480,6 +1480,7 @@ func TestNewRawFileRequest_NoAuthHeaderWhenTokenUnset(t *testing.T) {
 // --- Bundle / file size cap tests ---
 
 func TestFetchRawFile_ReturnsErrorOnOversizedFile(t *testing.T) {
+	withTinyImportCaps(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write(bytes.Repeat([]byte("a"), maxImportFileSize+1024))
 	}))
@@ -1554,6 +1555,7 @@ func TestImportedSkill_AddFileEnforcesBundleLimits(t *testing.T) {
 // would leave a skill bundle that looks valid to the user but is missing
 // content.
 func TestFetchFromGitHub_OversizedSupportingFileFailsImport(t *testing.T) {
+	withTinyImportCaps(t)
 	client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Header.Get("X-Test-Original-Host") {
 		case "api.github.com":
@@ -1597,6 +1599,7 @@ func TestFetchFromGitHub_OversizedSupportingFileFailsImport(t *testing.T) {
 // fetchFromSkillsSh has the same supporting-file loop and must also fail
 // (not just warn) when one of those files exceeds the cap.
 func TestFetchFromSkillsSh_OversizedSupportingFileFailsImport(t *testing.T) {
+	withTinyImportCaps(t)
 	client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Header.Get("X-Test-Original-Host") {
 		case "api.github.com":

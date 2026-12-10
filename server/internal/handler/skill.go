@@ -903,7 +903,11 @@ func validImportOnConflict(strategy string) bool {
 // asset plus the skill's text needs. Memory is bounded by the per-file cap —
 // a file's bytes are held once while it is written — while the *archive* is
 // never held whole (it is read through zip.Reader over the spooled upload).
-const (
+// var (not const) so the boundary tests can shrink the caps and exercise the
+// accept/reject edges without allocating 100 MiB payloads, which blow the
+// race-instrumented package test budget (DO-404). The production defaults are
+// asserted separately by TestSkillBinarySizeCapsAreAtLeast100MiB.
+var (
 	maxImportFileSize  = 100 << 20 // 100 MiB per file
 	maxImportTotalSize = 200 << 20 // 200 MiB per import bundle (sum of supporting files)
 	maxImportFileCount = 512       // max number of supporting files
@@ -1914,12 +1918,12 @@ func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, re
 	}
 	var totalSize int64
 	for _, f := range eligible {
-		if f.size > maxImportFileSize {
+		if f.size > int64(maxImportFileSize) {
 			return fmt.Errorf("%w: %s is %d bytes, exceeding the %d byte per-file limit", errImportCapExceeded, f.relPath, f.size, maxImportFileSize)
 		}
 		totalSize += f.size
 	}
-	if totalSize > maxImportTotalSize {
+	if totalSize > int64(maxImportTotalSize) {
 		return fmt.Errorf("%w: import bundle is %d bytes, exceeding the %d byte limit", errImportCapExceeded, totalSize, maxImportTotalSize)
 	}
 
@@ -2491,7 +2495,7 @@ func fetchRawFile(ctx context.Context, httpClient *http.Client, fileURL string) 
 	if resp.StatusCode != http.StatusOK {
 		return nil, &rawFileHTTPError{statusCode: resp.StatusCode}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxImportFileSize+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxImportFileSize)+1))
 	if err != nil {
 		return nil, err
 	}

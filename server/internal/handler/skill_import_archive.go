@@ -152,7 +152,7 @@ func parseSkillArchiveReader(archive io.ReaderAt, size int64, filename string) (
 		return nil, fmt.Errorf("archive does not contain a SKILL.md")
 	}
 
-	content, err := readZipFile(skillMd, maxImportFileSize)
+	content, err := readZipFile(skillMd, int64(maxImportFileSize))
 	if err != nil {
 		return nil, fmt.Errorf("read SKILL.md: %w", err)
 	}
@@ -203,7 +203,7 @@ func parseSkillArchiveReader(archive io.ReaderAt, size int64, filename string) (
 			return nil, fmt.Errorf("archive entries %q and %q resolve to the same path %q", previous, f.Name, rel)
 		}
 		seenFiles[rel] = f.Name
-		fileContent, ferr := readZipFileBytes(f, maxImportFileSize)
+		fileContent, ferr := readZipFileBytes(f, int64(maxImportFileSize))
 		if ferr != nil {
 			// An oversize or unreadable entry aborts the import: silently
 			// dropping it is exactly the pre-DO-375 defect — the import would

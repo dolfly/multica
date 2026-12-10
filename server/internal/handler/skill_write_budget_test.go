@@ -11,7 +11,17 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
+func withTinyImportCaps(t *testing.T) {
+	t.Helper()
+	prevFile, prevTotal, prevCount := maxImportFileSize, maxImportTotalSize, maxImportFileCount
+	maxImportFileSize, maxImportTotalSize, maxImportFileCount = 1024, 2048, 8
+	t.Cleanup(func() {
+		maxImportFileSize, maxImportTotalSize, maxImportFileCount = prevFile, prevTotal, prevCount
+	})
+}
+
 func TestSkillWriteEndpointsRejectOverBudgetWithoutChanges(t *testing.T) {
+	withTinyImportCaps(t)
 	cases := []struct {
 		name    string
 		content string
@@ -54,7 +64,7 @@ func TestSkillWriteEndpointsRejectOverBudgetWithoutChanges(t *testing.T) {
 					if w.Code != http.StatusRequestEntityTooLarge {
 						t.Fatalf("status = %d, want 413", w.Code)
 					}
-					if !strings.Contains(w.Body.String(), tc.want) || !strings.Contains(w.Body.String(), "1048576") {
+					if !strings.Contains(w.Body.String(), tc.want) || !strings.Contains(w.Body.String(), fmt.Sprintf("%d", maxImportFileSize)) {
 						t.Fatalf("missing file path or byte limit in error: %.300s", w.Body.String())
 					}
 					after, err := testHandler.Queries.GetSkill(context.Background(), parseUUID(skillID))
@@ -82,6 +92,7 @@ func TestSkillWriteEndpointsRejectOverBudgetWithoutChanges(t *testing.T) {
 }
 
 func TestSkillWriteEndpointsEnforceResultingBundleBudget(t *testing.T) {
+	withTinyImportCaps(t)
 	for _, limit := range []string{"file count", "total bytes"} {
 		t.Run(limit, func(t *testing.T) {
 			files := make([]CreateSkillFileRequest, maxImportFileCount)
@@ -133,6 +144,7 @@ func TestSkillWriteEndpointsEnforceResultingBundleBudget(t *testing.T) {
 }
 
 func TestSkillWriteEndpointsAcceptFileAtByteLimit(t *testing.T) {
+	withTinyImportCaps(t)
 	content := strings.Repeat("界", maxImportFileSize/3) + "x"
 	skill := createVersionTestSkill(t, "skill-exact-byte-budget", []CreateSkillFileRequest{{Path: "script.mjs", Content: content}})
 	updateSkillForVersionTest(t, skill.ID, UpdateSkillRequest{Content: &content})
@@ -141,6 +153,7 @@ func TestSkillWriteEndpointsAcceptFileAtByteLimit(t *testing.T) {
 }
 
 func TestSkillWriteEndpointsAcceptMaximumImportBudget(t *testing.T) {
+	withTinyImportCaps(t)
 	content := strings.Repeat("x", maxImportFileSize)
 	files := make([]CreateSkillFileRequest, maxImportTotalSize/maxImportFileSize)
 	for i := range files {
@@ -198,6 +211,7 @@ func TestSkillWriteEndpointsAcceptMaximumImportBudget(t *testing.T) {
 }
 
 func TestSkillWriteEndpointsAllowMetadataUpdateOverBudget(t *testing.T) {
+	withTinyImportCaps(t)
 	content := strings.Repeat("x", maxImportFileSize+1)
 	skillID := insertHandlerTestSkill(t, "legacy-over-budget", content)
 	dbfx.Insert(t, "skill_file", testutil.Cols{"skill_id": skillID, "path": "legacy.md", "content": content})
