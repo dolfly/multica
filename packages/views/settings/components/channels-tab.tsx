@@ -171,6 +171,7 @@ export function ChannelsTab() {
           <div className="flex flex-wrap justify-between gap-2 px-4 py-3 text-caption">
             <span>
               {t(($) => $.lark.section_title)},{" "}
+              {t(($) => $.slack.section_title)},{" "}
               {t(($) => $.dingtalk.section_title)},{" "}
               {t(($) => $.infoflow.section_title)}
             </span>
@@ -180,7 +181,6 @@ export function ChannelsTab() {
           </div>
           <div className="flex flex-wrap justify-between gap-2 px-4 py-3 text-caption">
             <span>
-              {t(($) => $.slack.section_title)},{" "}
               {t(($) => $.wecom.section_title)},{" "}
               {t(($) => $.telegram.section_title)},{" "}
               {t(($) => $.weixin.section_title)}

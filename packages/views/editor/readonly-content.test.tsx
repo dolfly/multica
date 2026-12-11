@@ -714,6 +714,25 @@ describe("ReadonlyContent file-card routing", () => {
     expect(img?.getAttribute("src")).toBe(fresh);
     expect(img?.getAttribute("alt")).toBe("shot.png");
   });
+
+  it("renders markdown after a list file card and keeps fenced file cards literal", () => {
+    const content = [
+      "- Deliverable:",
+      "  !file[prototype.html](/uploads/prototype.html)",
+      "  - **Screenshots**:",
+      "    ![state-1.png](/uploads/state-1.png)",
+      "",
+      "```md",
+      "!file[example.pdf](/uploads/example.pdf)",
+      "```",
+    ].join("\n");
+    const { container, getByText } = renderWithQuery(<ReadonlyContent content={content} />);
+    const parentItem = container.querySelector("ul > li");
+    expect(parentItem?.contains(getByText("prototype.html"))).toBe(true);
+    expect(parentItem?.querySelector("ul > li strong")?.textContent).toBe("Screenshots");
+    expect(parentItem?.querySelector("img")?.getAttribute("src")).toBe("/uploads/state-1.png");
+    expect(container.querySelector("pre code")?.textContent).toContain("!file[example.pdf](/uploads/example.pdf)");
+  });
 });
 
 describe("ReadonlyContent inline data-URI images", () => {
@@ -861,5 +880,53 @@ describe("ReadonlyContent bare URL autolinking (MUL-4242)", () => {
       "https://example.com/x。",
     );
     expect(anchor?.textContent).toBe("看");
+  });
+});
+
+describe("ReadonlyContent task prefix issue chip", () => {
+  it("marks task items with a leading issue chip followed by text, but not chip-only rows", () => {
+    const { container } = render(
+      <ReadonlyContent
+        content={[
+          "- [ ] [MUL-101](mention://issue/id-1) - Draft onboarding checklist",
+          "- [ ] [MUL-102](mention://issue/id-2)",
+          "- [ ] Plain task with [MUL-103](mention://issue/id-3) in the middle",
+        ].join("\n")}
+      />,
+    );
+
+    const items = Array.from(container.querySelectorAll("li.task-list-item"));
+    expect(items).toHaveLength(3);
+    expect(items[0]?.getAttribute("data-task-prefix-chip")).toBe("true");
+    expect(items[1]?.getAttribute("data-task-prefix-chip")).toBeNull();
+    expect(items[2]?.getAttribute("data-task-prefix-chip")).toBeNull();
+  });
+
+  it("scopes key-only collapsing to the leading chip, leaving same-line and nested chips untouched", () => {
+    const { container } = render(
+      <ReadonlyContent
+        content={[
+          "- [ ] [MUL-1](mention://issue/id-1) - depends on [MUL-2](mention://issue/id-2)",
+          "  - [ ] [MUL-3](mention://issue/id-3)",
+        ].join("\n")}
+      />,
+    );
+
+    const items = Array.from(container.querySelectorAll("li.task-list-item"));
+    expect(items).toHaveLength(2);
+    expect(items[0]?.getAttribute("data-task-prefix-chip")).toBe("true");
+    expect(items[1]?.getAttribute("data-task-prefix-chip")).toBeNull();
+
+    // Mirror the exact prose.css selectors: only the leading chip (MUL-1) is
+    // matched; MUL-2 on the same line and MUL-3 in the nested list stay full.
+    const collapsed = container.querySelectorAll(
+      [
+        '.rich-text-editor span[data-task-prefix-chip="true"] [data-testid="issue-mention-card"]',
+        '.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > span:first-of-type [data-testid="issue-mention-card"]',
+        '.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > p:first-child > span:first-of-type [data-testid="issue-mention-card"]',
+      ].join(", "),
+    );
+    expect(collapsed).toHaveLength(1);
+    expect(collapsed[0]?.textContent).toBe("MUL-1");
   });
 });
