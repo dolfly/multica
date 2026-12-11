@@ -22,7 +22,7 @@ too. The runtime-local sync had the same guard, plus a content-level check
 
 ## Storage
 
-Migration `781_skill_file_binary` adds one nullable column:
+Migration `814_skill_file_binary` adds one nullable column:
 
 ```sql
 ALTER TABLE skill_file ADD COLUMN binary_content BYTEA NULL;
