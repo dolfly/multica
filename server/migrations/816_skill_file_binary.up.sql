@@ -17,5 +17,12 @@
 -- a 4/3 size inflation plus a decode step on every read. The wire format
 -- between server and daemon is still JSON, where the same bytes travel as
 -- base64 in content_base64 — see docs/skill-binary-assets.md.
+-- Migration numbering note (DO-448): this file shipped as
+-- 814_skill_file_binary in the v0.15.0-fix.1 release and was renumbered to 816
+-- to avoid clashing with upstream's 814_lark_app_connection. IF NOT EXISTS
+-- keeps the upgrade path idempotent: a database that already applied the
+-- 814-numbered version of this migration already has binary_content, so the
+-- 816-numbered rerun must be a no-op instead of failing with "column already
+-- exists".
 ALTER TABLE skill_file
-    ADD COLUMN binary_content BYTEA NULL;
+    ADD COLUMN IF NOT EXISTS binary_content BYTEA NULL;
