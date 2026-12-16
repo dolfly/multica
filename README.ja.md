@@ -172,8 +172,13 @@ curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/ins
 multica setup self-host
 ```
 
-Windows では、`$env:MULTICA_MODE="with-server"` を設定してから、PowerShell インストーラーを実行してください。
-`irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex`
+Windows では、PowerShell でインストールと接続設定を行います。
+
+```powershell
+$env:MULTICA_MODE="with-server"
+irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+multica setup self-host
+```
 
 GHCR から公式イメージを取得するため、Docker が必要です。詳しくは[セルフホストガイド](SELF_HOSTING.md)を
 ご覧ください。指定した GHCR タグがまだ公開されていない場合は、
@@ -304,8 +309,9 @@ Gemini CLI には対応していません。組み込みツールから削除さ
 make dev
 ```
 
-`make dev` は、環境（メインのチェックアウトかワークツリーか）を自動で検出し、env ファイルを作成し、
-依存関係をインストールし、データベースをセットアップし、マイグレーションを実行して、すべてのサービスを起動します。
+`make dev` はメインのチェックアウトかワークツリーかを判別し、必要に応じて環境ファイルを作成して依存関係をインストールします。
+データベースの準備とマイグレーションを終えると、API と Web アプリを起動します。
+ドキュメントをリアルタイムで共同編集する場合は、共同編集サービスも起動する [`make up`](CONTRIBUTING.md#environments) を使ってください。
 
 ワークフロー全体、ワークツリーへの対応、テスト、トラブルシューティングについては、[CONTRIBUTING.md](CONTRIBUTING.md) を
 ご覧ください。iOS クライアントは [`apps/mobile/`](apps/mobile/) にあり、その

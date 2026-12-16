@@ -122,6 +122,8 @@ type Client struct {
 	legacyWorkspaceEndpointEnabled bool
 	issueGCBatchMu                 sync.Mutex
 	legacyIssueGCBatchEnabled      bool
+	workspaceGCBatchMu             sync.Mutex
+	legacyWorkspaceGCBatchEnabled  bool
 }
 
 // NewClient creates a new daemon API client.
@@ -228,7 +230,7 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityWorkflowStatusMapV1,
 		protocol.DaemonCapabilityCLICommentSteerV1,
 		protocol.DaemonCapabilityDocCommentV1,
-		protocol.DaemonCapabilityThreadConcurrencyV1,
+		protocol.DaemonCapabilityLarkCLIAutoInstallV1,
 	}
 }
 
@@ -685,12 +687,39 @@ type TaskMessageData struct {
 	// which an older installed daemon talking to a newer server cannot say any
 	// other way, and which the server must not record as "complete".
 	OutputTruncated *bool `json:"output_truncated,omitempty"`
+	// IdempotencyKey lets a batch be sent again after a failure whose outcome
+	// the daemon cannot see (a timeout after the server committed) without
+	// storing its messages twice.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
-func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages []TaskMessageData) error {
-	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/messages", taskID), map[string]any{
-		"messages": messages,
-	}, nil)
+// ReportTaskMessages posts one transcript batch. flushInterval is the report
+// interval the batch was collected over (0 to omit it). The returned interval
+// is how often the server wants this run reported from now on, 0 when it does
+// not say: older servers never do.
+func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages []TaskMessageData, flushInterval time.Duration) (time.Duration, error) {
+	body := map[string]any{"messages": messages}
+	if flushInterval > 0 {
+		body["flush_interval_ms"] = flushInterval.Milliseconds()
+	}
+	var resp struct {
+		FlushIntervalMs int64 `json:"flush_interval_ms"`
+	}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/messages", taskID), body, responseDecoder(func(r io.Reader) error {
+		// A 2xx means the batch is stored. An unreadable body only means
+		// the server gave no interval, so it must not turn into a retry.
+		_ = json.NewDecoder(r).Decode(&resp)
+		return nil
+	}))
+	if err != nil {
+		return 0, err
+	}
+	if resp.FlushIntervalMs <= 0 {
+		return 0, nil
+	}
+	// Capped before the conversion so no value can overflow a Duration; the
+	// caller applies the real bounds.
+	return time.Duration(min(resp.FlushIntervalMs, maxTaskMessageFlushInterval.Milliseconds())) * time.Millisecond, nil
 }
 
 func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string) error {
@@ -929,6 +958,14 @@ func (c *Client) ReportUpdateResult(ctx context.Context, runtimeID, updateID str
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/update/%s/result", runtimeID, updateID), result, nil)
 }
 
+// ReportCLITools reports companion CLI tool readiness (e.g. lark-cli) for this
+// daemon's runtimes so the web/desktop UI reflects install progress live.
+func (c *Client) ReportCLITools(ctx context.Context, runtimeID string, tools map[string]protocol.CLIToolStatus) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/cli-tools", runtimeID), map[string]any{
+		"cli_tools": tools,
+	}, nil)
+}
+
 // ReportModelListResult sends the model-discovery result back to the server.
 func (c *Client) ReportModelListResult(ctx context.Context, runtimeID, requestID string, result map[string]any) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/models/%s/result", runtimeID, requestID), result, nil)
@@ -948,6 +985,12 @@ func (c *Client) ReportLocalSkillImportResult(ctx context.Context, runtimeID, re
 type WorkspaceInfo struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// ConfigVersion and RuntimeProfilesVersion change whenever the workspace's
+	// repos endpoint or runtime-profiles endpoint may answer differently.
+	// Empty from servers that predate them (and from the legacy endpoint),
+	// which means "unknown — always re-read" (MUL-11124).
+	ConfigVersion          string `json:"config_version,omitempty"`
+	RuntimeProfilesVersion string `json:"runtime_profiles_version,omitempty"`
 }
 
 // RenewTokenResponse mirrors handler.RenewPATResponse — kept loose (string +
@@ -1074,12 +1117,12 @@ type issueGCBatchResponse struct {
 	Issues []IssueGCCheckResult `json:"issues"`
 }
 
-// isIssueGCBatchUnsupported distinguishes chi's unmatched-route response on an
+// isGCBatchUnsupported distinguishes chi's unmatched-route response on an
 // older server from the JSON 404 returned by a current server when the caller
 // cannot access the requested workspace. Only the former is a compatibility
 // signal; falling back on an authorization 404 would turn one denied request
 // into hundreds of legacy probes.
-func isIssueGCBatchUnsupported(err error) bool {
+func isGCBatchUnsupported(err error) bool {
 	var reqErr *requestError
 	return errors.As(err, &reqErr) &&
 		reqErr.StatusCode == http.StatusNotFound &&
@@ -1103,7 +1146,7 @@ func (c *Client) GetIssueGCChecks(ctx context.Context, workspaceID string, issue
 	var resp issueGCBatchResponse
 	err := c.postJSON(ctx, path, map[string]any{"issue_ids": issueIDs}, &resp)
 	if err != nil {
-		if !isIssueGCBatchUnsupported(err) {
+		if !isGCBatchUnsupported(err) {
 			return nil, err
 		}
 		c.legacyIssueGCBatchEnabled = true
@@ -1202,6 +1245,131 @@ func (c *Client) GetTaskGCCheck(ctx context.Context, taskID string) (*TaskGCStat
 		return nil, err
 	}
 	return &resp, nil
+}
+
+// WorkspaceGCCheckRequest lists the chat sessions, autopilot runs, and
+// quick-create tasks of one workspace that a GC batch reconciles. The server
+// caps each list at workspaceGCBatchSize IDs.
+type WorkspaceGCCheckRequest struct {
+	ChatSessionIDs  []string `json:"chat_session_ids,omitempty"`
+	AutopilotRunIDs []string `json:"autopilot_run_ids,omitempty"`
+	TaskIDs         []string `json:"task_ids,omitempty"`
+}
+
+// GCCheckResult is one explicit result of the workspace gc-check batch.
+// Found=false covers a deleted row and one outside the workspace alike, which
+// is what a 404 from the per-ID endpoints meant. Chat sessions carry
+// UpdatedAt; autopilot runs and tasks carry CompletedAt. Err is only
+// populated by the legacy per-ID fallback.
+type GCCheckResult struct {
+	ID          string    `json:"id"`
+	Found       bool      `json:"found"`
+	Status      string    `json:"status,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at,omitempty"`
+	CompletedAt time.Time `json:"completed_at,omitempty"`
+	Err         error     `json:"-"`
+}
+
+// WorkspaceGCCheckResults holds the batch results keyed by requested ID.
+type WorkspaceGCCheckResults struct {
+	ChatSessions  map[string]GCCheckResult
+	AutopilotRuns map[string]GCCheckResult
+	Tasks         map[string]GCCheckResult
+}
+
+type workspaceGCBatchResponse struct {
+	ChatSessions  []GCCheckResult `json:"chat_sessions"`
+	AutopilotRuns []GCCheckResult `json:"autopilot_runs"`
+	Tasks         []GCCheckResult `json:"tasks"`
+}
+
+// GetWorkspaceGCChecks reconciles a workspace's chat session, autopilot run,
+// and quick-create task IDs in one request. It follows GetIssueGCChecks: only
+// an older server's unmatched-route 404 permanently switches this client
+// process to the per-ID endpoints, and any other batch failure is returned
+// without fan-out.
+func (c *Client) GetWorkspaceGCChecks(ctx context.Context, workspaceID string, req WorkspaceGCCheckRequest) (WorkspaceGCCheckResults, error) {
+	c.workspaceGCBatchMu.Lock()
+	defer c.workspaceGCBatchMu.Unlock()
+
+	if c.legacyWorkspaceGCBatchEnabled {
+		return c.getLegacyWorkspaceGCChecks(ctx, req), nil
+	}
+
+	path := fmt.Sprintf("/api/daemon/workspaces/%s/gc-check", workspaceID)
+	var resp workspaceGCBatchResponse
+	if err := c.postJSON(ctx, path, req, &resp); err != nil {
+		if !isGCBatchUnsupported(err) {
+			return WorkspaceGCCheckResults{}, err
+		}
+		c.legacyWorkspaceGCBatchEnabled = true
+		return c.getLegacyWorkspaceGCChecks(ctx, req), nil
+	}
+	return WorkspaceGCCheckResults{
+		ChatSessions:  gcCheckResultsByID(resp.ChatSessions),
+		AutopilotRuns: gcCheckResultsByID(resp.AutopilotRuns),
+		Tasks:         gcCheckResultsByID(resp.Tasks),
+	}, nil
+}
+
+func gcCheckResultsByID(results []GCCheckResult) map[string]GCCheckResult {
+	byID := make(map[string]GCCheckResult, len(results))
+	for _, result := range results {
+		byID[result.ID] = result
+	}
+	return byID
+}
+
+func (c *Client) getLegacyWorkspaceGCChecks(ctx context.Context, req WorkspaceGCCheckRequest) WorkspaceGCCheckResults {
+	results := WorkspaceGCCheckResults{
+		ChatSessions:  make(map[string]GCCheckResult, len(req.ChatSessionIDs)),
+		AutopilotRuns: make(map[string]GCCheckResult, len(req.AutopilotRunIDs)),
+		Tasks:         make(map[string]GCCheckResult, len(req.TaskIDs)),
+	}
+	for _, id := range req.ChatSessionIDs {
+		results.ChatSessions[id] = c.chatSessionGCCheckResult(ctx, id)
+	}
+	for _, id := range req.AutopilotRunIDs {
+		results.AutopilotRuns[id] = c.autopilotRunGCCheckResult(ctx, id)
+	}
+	for _, id := range req.TaskIDs {
+		results.Tasks[id] = c.taskGCCheckResult(ctx, id)
+	}
+	return results
+}
+
+// chatSessionGCCheckResult, autopilotRunGCCheckResult, and taskGCCheckResult
+// ask a per-ID endpoint and fold its 404 into Found=false, the shape the
+// batch endpoint returns.
+func (c *Client) chatSessionGCCheckResult(ctx context.Context, id string) GCCheckResult {
+	status, err := c.GetChatSessionGCCheck(ctx, id)
+	if err != nil {
+		return gcCheckErrorResult(id, err)
+	}
+	return GCCheckResult{ID: id, Found: true, Status: status.Status, UpdatedAt: status.UpdatedAt}
+}
+
+func (c *Client) autopilotRunGCCheckResult(ctx context.Context, id string) GCCheckResult {
+	status, err := c.GetAutopilotRunGCCheck(ctx, id)
+	if err != nil {
+		return gcCheckErrorResult(id, err)
+	}
+	return GCCheckResult{ID: id, Found: true, Status: status.Status, CompletedAt: status.CompletedAt}
+}
+
+func (c *Client) taskGCCheckResult(ctx context.Context, id string) GCCheckResult {
+	status, err := c.GetTaskGCCheck(ctx, id)
+	if err != nil {
+		return gcCheckErrorResult(id, err)
+	}
+	return GCCheckResult{ID: id, Found: true, Status: status.Status, CompletedAt: status.CompletedAt}
+}
+
+func gcCheckErrorResult(id string, err error) GCCheckResult {
+	if isAccessNotFound(err) {
+		return GCCheckResult{ID: id}
+	}
+	return GCCheckResult{ID: id, Err: err}
 }
 
 // RuntimeOfflineCodeNotExecutable marks a runtime taken offline because the OS
