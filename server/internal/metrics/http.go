@@ -48,8 +48,13 @@ var clientRouteAllowList = map[string]struct{}{
 	"/api/issues/{id}/wakeups":        {},
 	"/api/issues/{id}/system-wakeups": {},
 	"/api/issues/{id}/environments":   {},
+	"/api/issues/{id}/pull-requests":  {},
 	"/api/issues/table/rows":          {},
 	"/api/issue-wakeup-summaries":     {},
+	// Agent and runtime reads that realtime events refetch in every open tab.
+	"/api/agents":              {},
+	"/api/runtimes":            {},
+	"/api/agent-task-snapshot": {},
 }
 
 // ClientRouteAllowList returns the routes split by client on
