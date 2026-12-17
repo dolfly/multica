@@ -19,12 +19,12 @@
 -- base64 in content_base64 — see docs/skill-binary-assets.md.
 -- Migration numbering note: this file shipped as 814_skill_file_binary in
 -- the v0.15.0-fix.1 release, was renumbered to 816 to avoid clashing with
--- upstream's 814_lark_app_connection (DO-448), and is renumbered to 833 here
--- (DO-486) because upstream's v0.15.1/v0.16.0 gained migrations 816-832,
--- including 816_channel_chat_session_binding_chat_idx. IF NOT EXISTS keeps
--- the upgrade path idempotent: a database that already applied an
--- earlier-numbered version of this migration already has binary_content, so
--- the 833-numbered rerun must be a no-op instead of failing with "column
--- already exists".
+-- upstream's 814_lark_app_connection (DO-448), then to 833 because upstream's
+-- v0.15.1/v0.16.0 gained migrations 816-832 (DO-486), and is renumbered to
+-- 842 here because upstream later gained 833-841, including
+-- 833_task_supplement_capability_issue_idx. IF NOT EXISTS keeps the upgrade
+-- path idempotent: a database that already applied an earlier-numbered
+-- version of this migration already has binary_content, so the 842-numbered
+-- rerun must be a no-op instead of failing with "column already exists".
 ALTER TABLE skill_file
     ADD COLUMN IF NOT EXISTS binary_content BYTEA NULL;
