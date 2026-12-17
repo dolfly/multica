@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { findMigrationCollisions, summarize } from "./check-migration-numbers.mjs";
+import { combinedSummary, findForkLowNumberViolations, findMigrationCollisions, summarize, summarizeForkViolations } from "./check-migration-numbers.mjs";
 
 const script = fileURLToPath(new URL("./check-migration-numbers.mjs", import.meta.url));
 
@@ -70,6 +70,50 @@ test("historical duplicate numbers below 129 are ignored", () => {
   assert.deepEqual(collisions, []);
 });
 
+test("a fork migration below the reserved range but free upstream is flagged", () => {
+  const violations = findForkLowNumberViolations({
+    base: ["718_a", "850_upstream"],
+    added: ["849_fork"],
+  });
+  assert.deepEqual(violations, [{ stem: "849_fork", number: 849 }]);
+  assert.equal(
+    summarizeForkViolations(violations, "origin/main"),
+    "Fork migration 849 below the reserved 900000+ range on origin/main",
+  );
+});
+
+test("a fork migration already taken upstream is a collision, not a fork violation", () => {
+  const violations = findForkLowNumberViolations({
+    base: ["718_a", "850_upstream"],
+    added: ["850_fork"],
+  });
+  assert.deepEqual(violations, []);
+});
+
+test("a fork migration at or above 900000 is allowed", () => {
+  const violations = findForkLowNumberViolations({
+    base: ["718_a", "850_upstream"],
+    added: ["900001_skill_file_binary"],
+  });
+  assert.deepEqual(violations, []);
+});
+
+test("historical duplicate numbers below 129 are not fork violations", () => {
+  const violations = findForkLowNumberViolations({
+    base: ["100_main"],
+    added: ["100_fork"],
+  });
+  assert.deepEqual(violations, []);
+});
+
+test("combinedSummary prefers fork violations and falls back to the free message", () => {
+  assert.equal(
+    combinedSummary([], [{ stem: "849_fork", number: 849 }], "origin/main"),
+    "Fork migration 849 below the reserved 900000+ range on origin/main",
+  );
+  assert.equal(combinedSummary([], [], "origin/main"), "Migration numbers are free on origin/main");
+});
+
 test("the CLI catches a collision the branch's own base never had", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "migration-numbers-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -123,4 +167,45 @@ test("the CLI catches a collision the branch's own base never had", (t) => {
   assert.deepEqual(JSON.parse(fixed.stdout).added, ["721_feature"]);
 
   assert.equal(run("--base", "missing-ref").status, 2);
+});
+
+test("the CLI flags a free-but-low fork migration only on a fork checkout", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "migration-numbers-fork-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = {
+    ...process.env,
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_AUTHOR_NAME: "CI test", GIT_AUTHOR_EMAIL: "ci@example.invalid",
+    GIT_COMMITTER_NAME: "CI test", GIT_COMMITTER_EMAIL: "ci@example.invalid",
+  };
+  delete env.GITHUB_ACTIONS;
+  const git = (...args) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const migrations = join(dir, "server", "migrations");
+  const addMigration = (stem) => {
+    writeFileSync(join(migrations, `${stem}.up.sql`), `-- ${stem}\n`);
+    writeFileSync(join(migrations, `${stem}.down.sql`), `-- ${stem}\n`);
+  };
+  const run = (...args) => spawnSync("node", [script, ...args], { cwd: dir, env, encoding: "utf8" });
+
+  mkdirSync(migrations, { recursive: true });
+  git("init", "-b", "main");
+  addMigration("850_upstream");
+  git("add", ".");
+  git("commit", "-m", "base");
+  git("remote", "add", "origin", "https://github.com/dolfly/multica");
+
+  git("checkout", "-b", "feature");
+  addMigration("900001_fork");
+  git("add", ".");
+  git("commit", "-m", "fork migration in the reserved range");
+  assert.equal(run("--base", "main").status, 0, "900000+ is allowed on a fork");
+
+  for (const direction of ["up", "down"]) {
+    renameSync(join(migrations, `900001_fork.${direction}.sql`), join(migrations, `900_fork.${direction}.sql`));
+  }
+  git("add", "-A");
+  git("commit", "-m", "low fork migration");
+  const bad = run("--base", "main");
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /900_fork uses fork migration number 900, below the reserved 900000\+ range/);
 });
