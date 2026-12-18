@@ -2856,6 +2856,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// (MUL-3130). The handler self-resolves the workspace
 			// from the attachment row.
 			r.Get("/api/attachments/{id}/content", h.GetAttachmentContent)
+			r.Get("/api/attachments/{id}/preview-binary", h.GetAttachmentBinaryPreview)
 			r.Delete("/api/attachments/{id}", h.DeleteAttachment)
 
 			// Comments
@@ -3323,6 +3324,7 @@ func (mc *membershipChecker) Members(ctx context.Context, identities []realtime.
 func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Handler {
 	r := chi.NewRouter()
 	r.Get("/api/workspaces", h.ListWorkspaces)
+	r.With(middleware.RequireWorkspaceMemberFromURL(queries, "id")).Get("/api/workspaces/{id}/members", h.ListMembersWithUser)
 
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequireWorkspaceMember(queries))

@@ -44,6 +44,7 @@ Run from repo root (`make up`/`make down` manage worktree environments via `.env
 - **Handler UUIDs (`server/internal/handler/`)**: resolve UUID-or-human-readable resource params via loaders (`loadIssueForUser`, `loadSkillForUser`, `loadAgentForUser`, `requireDaemonRuntimeAccess`) and write with `entity.ID`; validate pure UUID request input with `parseUUIDOrBadRequest(w, s, fieldName)` (return immediately when `!ok`); reserve `parseUUID(s)` (panics) for trusted sqlc/fixture round-trips; outside handlers use `util.ParseUUID(s)` and check the error.
 - Filter workspace-scoped queries by `workspace_id` (`X-Workspace-ID`); interpret polymorphic assignees with both `assignee_id` and `assignee_type`.
 - Conditionally skipped migrations are still recorded in `schema_migrations`: later DDL touching conditional objects must be idempotent (`IF EXISTS` / `IF NOT EXISTS`). Before merging any migration PR, fetch `origin/main` and run `node scripts/check-migration-numbers.mjs --head <PR head>`; renumber on collision.
+- Fork-owned migrations use the reserved `900000+` numeric range (e.g. `900001_skill_file_binary`), never a "current upstream max + 1" number that will collide on the next upstream sync (DO-499). `scripts/check-migration-numbers.mjs` enforces this on fork checkouts; upstream keeps numbering its own migrations in the shared range.
 
 ### Desktop & UI
 - Pre-workspace one-shot flows (create workspace, accept invite) use `WindowOverlay` (`apps/desktop/src/renderer/src/stores/window-overlay-store.ts`), not new routes.
