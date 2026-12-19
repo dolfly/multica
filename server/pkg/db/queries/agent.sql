@@ -66,6 +66,7 @@ WHERE id = $1 AND workspace_id = $2 AND kind = 'user'
 FOR SHARE;
 
 -- name: CreateAgent :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO agent (
     workspace_id, name, description, avatar_url, runtime_mode,
     runtime_config, runtime_id, visibility, max_concurrent_tasks, owner_id,
@@ -73,15 +74,16 @@ INSERT INTO agent (
     service_tier, conversation_starters,
     composio_toolkit_allowlist, permission_mode,
     custom_env_sealed, custom_args_sealed, mcp_config_sealed
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16,
     $17, COALESCE(sqlc.narg('conversation_starters')::jsonb, '[]'::jsonb),
     sqlc.narg('composio_toolkit_allowlist')::text[],
-    COALESCE(sqlc.narg('permission_mode'), 'private'),
+    COALESCE(sqlc.narg('permission_mode')::text, 'private'),
     sqlc.narg('custom_env_sealed')::bytea, sqlc.narg('custom_args_sealed')::bytea, sqlc.narg('mcp_config_sealed')::bytea
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
 
 -- name: CreateAgentBuilder :one
@@ -89,15 +91,18 @@ RETURNING *;
 -- session-scoped freezes its model/runtime configuration when multiple builder
 -- flows are open concurrently, while `kind = 'system'` keeps it out of normal
 -- agent lists and assignment surfaces.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO agent (
     workspace_id, name, description, runtime_mode, runtime_config, runtime_id,
     visibility, permission_mode, max_concurrent_tasks, owner_id, instructions,
     custom_env, custom_args, model, kind, system_key
-) VALUES (
+)
+SELECT
     @workspace_id, @name, '', @runtime_mode, '{}'::jsonb, @runtime_id,
     'private', 'private', 1, @owner_id, @instructions,
     '{}'::jsonb, '[]'::jsonb, sqlc.narg('model'), 'system', @system_key
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
 RETURNING *;
 
 -- name: DeleteSystemAgentByID :exec
@@ -425,6 +430,11 @@ LIMIT @page_limit;
 -- existing callers omit it and continue to insert queued tasks.
 -- Lock the selected agent tuple so a rebind that commits during the owner-fence
 -- wait refreshes the runtime used by INSERT. Materialize that locked route once.
+-- trigger_comment_id has no foreign key to lean on (MUL-11572): the statement
+-- takes FOR KEY SHARE on the comment, as the key did, and writes no row once
+-- the comment is gone. The check reads enqueue_agent, so it runs after
+-- lock_task_owner_rows has locked the issue: a comment delete holds the issue
+-- and then the comment, and locking the comment first would deadlock with it.
 WITH enqueue_agent AS MATERIALIZED (
     SELECT a.id, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
     FROM agent a
@@ -478,6 +488,14 @@ SELECT
     sqlc.narg(fire_at),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 FROM enqueue_agent
+WHERE sqlc.narg(trigger_comment_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM comment
+    WHERE comment.id = sqlc.narg(trigger_comment_id)
+      -- Ties the check to the locked enqueue_agent row, so it runs after
+      -- lock_task_owner_rows; it filters nothing.
+      AND enqueue_agent.id IS NOT NULL
+    FOR KEY SHARE
+)
 RETURNING *;
 
 -- name: CreateDeferredChannelIssueTask :one
@@ -488,6 +506,11 @@ RETURNING *;
 -- Channel /issue media resolves after issue creation. Persist the assigned
 -- issue task up front for crash safety, but keep it inert until attachment
 -- binding settles or the fire_at fallback is promoted by the normal sweeper.
+-- trigger_comment_id has no foreign key to lean on (MUL-11572): the statement
+-- takes FOR KEY SHARE on the comment, as the key did, and writes no row once
+-- the comment is gone. The check reads enqueue_agent, so it runs after
+-- lock_task_owner_rows has locked the issue: a comment delete holds the issue
+-- and then the comment, and locking the comment first would deadlock with it.
 WITH enqueue_agent AS MATERIALIZED (
     SELECT a.id, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
     FROM agent a
@@ -531,6 +554,14 @@ SELECT
     (SELECT i.status FROM issue i WHERE i.id = sqlc.narg(issue_id)),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 FROM enqueue_agent
+WHERE sqlc.narg(trigger_comment_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM comment
+    WHERE comment.id = sqlc.narg(trigger_comment_id)
+      -- Ties the check to the locked enqueue_agent row, so it runs after
+      -- lock_task_owner_rows; it filters nothing.
+      AND enqueue_agent.id IS NOT NULL
+    FOR KEY SHARE
+)
 RETURNING *;
 
 -- name: PromoteDeferredChannelIssueTask :one
@@ -633,6 +664,12 @@ WHERE id = $1 AND issue_id IS NULL
 -- Chat retry priority keeps older input ahead of newer turns. A non-NULL fire_at
 -- defers dispatch until promotion. max_attempts optionally persists the effective
 -- ceiling; it does not re-enable tasks whose retry budget was disabled.
+--
+-- The copied trigger_comment_id and chat_session_id have no foreign keys to
+-- lean on (MUL-11572): the retry takes FOR KEY SHARE on each, as the keys did,
+-- after the owner rows (the CASE fixes that order; a comment delete holds the
+-- issue before the comment), and is not written once either is gone. Their
+-- deletes clear these columns on the parent, so that only happens in a race.
 INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, chat_session_id, autopilot_run_id,
     doc_id, doc_thread_id, doc_comment_id,
@@ -678,7 +715,15 @@ SELECT
 FROM agent_task_queue p
 LEFT JOIN agent a ON a.id = p.agent_id
 WHERE p.id = $1
-  AND lock_task_owner_rows(p.agent_id, p.issue_id, COALESCE(a.runtime_id, p.runtime_id))
+  AND CASE WHEN lock_task_owner_rows(p.agent_id, p.issue_id, COALESCE(a.runtime_id, p.runtime_id))
+      THEN (p.trigger_comment_id IS NULL OR EXISTS (
+                SELECT 1 FROM comment WHERE comment.id = p.trigger_comment_id FOR KEY SHARE
+            ))
+       AND (p.chat_session_id IS NULL OR EXISTS (
+                SELECT 1 FROM chat_session WHERE chat_session.id = p.chat_session_id FOR KEY SHARE
+            ))
+      ELSE FALSE
+  END
 ON CONFLICT (issue_id, agent_id, (COALESCE(comment_thread_id, '00000000-0000-0000-0000-000000000000'::uuid))) WHERE status IN ('queued', 'dispatched')
        OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
 DO NOTHING
@@ -809,6 +854,13 @@ SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
 WHERE (trigger_comment_id = $1 OR $1 = ANY(coalesced_comment_ids))
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
+
+-- name: DetachTasksFromComments :exec
+-- Replaces the ON DELETE SET NULL of agent_task_queue.trigger_comment_id for
+-- the comments a delete removed (MUL-11572): their runs outlive them as
+-- history. Runs after CancelAgentTasksByTriggerComment, which reads the column.
+UPDATE agent_task_queue SET trigger_comment_id = NULL
+WHERE trigger_comment_id = ANY(@comment_ids::uuid[]);
 
 -- name: CountRunsTakingComment :one
 -- Whether a run of the agent on the issue has taken a comment: an active task
@@ -1331,7 +1383,7 @@ RETURNING *;
 -- Reduce to the newest terminal row per session before applying safety filters;
 -- otherwise an older healthy row could revive the same poisoned session.
 -- Exclude explicitly retired sessions even when clean older rows still name them.
--- Triage sessions must never cross into execution or vice versa.
+-- Triage and quick_create sessions must never cross into execution or vice versa.
 --
 -- Keep failure-reason and text guards aligned with GetLastChatTaskSession and
 -- resumeUnsafeFailureReason. Text guards protect legacy or unclassified rows.
@@ -1341,13 +1393,13 @@ WITH retired_sessions AS (
     SELECT DISTINCT r.retired_session_id AS session_id
     FROM agent_task_queue r
     WHERE r.agent_id = $1 AND r.issue_id = $2
-      AND COALESCE(r.context->>'type', '') <> 'triage'
+      AND COALESCE(r.context->>'type', '') NOT IN ('triage', 'quick_create')
       AND r.retired_session_id IS NOT NULL
 ), resume_overflow_at AS (
     SELECT MAX(COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at)) AS at
     FROM agent_task_queue t
     WHERE t.agent_id = $1 AND t.issue_id = $2
-      AND COALESCE(t.context->>'type', '') <> 'triage'
+      AND COALESCE(t.context->>'type', '') NOT IN ('triage', 'quick_create')
       AND t.status = 'failed'
       AND (
         COALESCE(t.failure_reason, '') = 'codex_resume_oversized'
@@ -1363,7 +1415,7 @@ WITH retired_sessions AS (
         COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) AS terminal_at
     FROM agent_task_queue t
     WHERE t.agent_id = $1 AND t.issue_id = $2
-      AND COALESCE(t.context->>'type', '') <> 'triage'
+      AND COALESCE(t.context->>'type', '') NOT IN ('triage', 'quick_create')
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')
     ORDER BY t.session_id, COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC
@@ -1442,14 +1494,12 @@ LIMIT 1;
 -- later task that records a real session resets this to FALSE by being the new
 -- most-recent row, so the disclosure fires once and then clears.
 --
--- Triage runs are excluded for the same reason GetLastTaskSession excludes them
--- (MUL-7189 §5.6), and the two must agree: this query only reports whether THAT
--- one fell back. A triage run is invisible to it, so a triage run reported here
--- would tell the first execution run after accept that the previous turn's
--- context could not be carried over — about a turn it was never entitled to.
+-- Triage and quick_create runs are excluded for the same reason GetLastTaskSession
+-- excludes them (MUL-7189 §5.6, MUL-11508), and the two must agree: this query
+-- only reports whether THAT one fell back.
 SELECT COALESCE(session_rollout_missing, FALSE) FROM agent_task_queue
 WHERE agent_id = $1 AND issue_id = $2
-  AND COALESCE(context->>'type', '') <> 'triage'
+  AND COALESCE(context->>'type', '') NOT IN ('triage', 'quick_create')
   AND status IN ('completed', 'failed')
   AND started_at IS NOT NULL
 ORDER BY COALESCE(completed_at, started_at, dispatched_at, created_at) DESC
@@ -2133,7 +2183,12 @@ SET coalesced_comment_ids = (
     trigger_evidence_ref_id = sqlc.narg('new_trigger_evidence_ref_id')::uuid,
     runtime_mcp_overlay = sqlc.narg('new_runtime_mcp_overlay'),
     runtime_connected_apps = sqlc.narg('new_runtime_connected_apps')
-WHERE id = (
+-- The new trigger has no foreign key to lean on (MUL-11572): lock it FOR KEY
+-- SHARE, as the key did, and merge nothing once it is gone.
+WHERE EXISTS (
+    SELECT 1 FROM comment WHERE comment.id = @new_trigger_comment_id::uuid FOR KEY SHARE
+)
+  AND id = (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = @issue_id
       AND t.agent_id = @agent_id
@@ -2228,7 +2283,10 @@ SET coalesced_comment_ids = (
     ),
     trigger_comment_id = @comment_id::uuid,
     trigger_summary = sqlc.narg('trigger_summary')
-WHERE id = (
+-- The new trigger has no foreign key to lean on (MUL-11572): lock it FOR KEY
+-- SHARE, as the key did, and merge nothing once it is gone.
+WHERE EXISTS (SELECT 1 FROM comment WHERE comment.id = @comment_id::uuid FOR KEY SHARE)
+  AND id = (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = @issue_id
       AND t.agent_id = @agent_id
@@ -3120,15 +3178,18 @@ LIMIT 1;
 -- unique index — migration 172's index keys on (workspace_id, owner_id,
 -- runtime_id, system_key), so two different owners or runtimes are distinct
 -- tuples and would both insert.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO agent (
     workspace_id, name, description, avatar_url, runtime_mode, runtime_config,
     runtime_id, model, visibility, permission_mode, max_concurrent_tasks,
     owner_id, instructions, custom_env, custom_args, kind, system_key
-) VALUES (
+)
+SELECT
     @workspace_id, @name, @description, @avatar_url, @runtime_mode, '{}'::jsonb,
     @runtime_id, @model, @visibility, @permission_mode, @max_concurrent_tasks,
     @owner_id, '', '{}'::jsonb, '[]'::jsonb, 'user', @system_key
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
 RETURNING *;
 
 -- name: GetCommentThreadRootID :one
@@ -3203,7 +3264,12 @@ SET coalesced_comment_ids = CASE
         WHEN sqlc.narg('new_trigger_comment_id')::uuid IS NULL THEN runtime_connected_apps
         ELSE sqlc.narg('new_runtime_connected_apps')
     END
-WHERE id = (
+-- The new trigger has no foreign key to lean on (MUL-11572): lock it FOR KEY
+-- SHARE, as the key did, and merge nothing once it is gone.
+WHERE (sqlc.narg('new_trigger_comment_id')::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM comment WHERE comment.id = sqlc.narg('new_trigger_comment_id')::uuid FOR KEY SHARE
+))
+  AND id = (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL
       AND t.issue_id = @issue_id::uuid
