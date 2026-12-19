@@ -299,6 +299,11 @@ jobs:
           build-args: |
             REMOTE_API_URL=http://backend:8080
             NEXT_PUBLIC_APP_VERSION=${{ needs.verify.outputs.tag_name }}
+            # Fork "1 GiB upload" feature: bake the browser-side cap to match
+            # the server's MULTICA_MAX_UPLOAD_BYTES (dolfly will set 1GiB in
+            # .env). Without this the Dockerfile default (100MiB) is baked into
+            # the bundle, so the browser hard-limits uploads below the API cap.
+            NEXT_PUBLIC_MAX_UPLOAD_BYTES=1073741824
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/multica-web,push-by-digest=true,name-canonical=true,push=true
 
       - name: Export digest
