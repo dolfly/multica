@@ -580,6 +580,11 @@ jobs:
         # creating the release. Point it at this checkout through a config that
         # extends the repo one, so the working tree stays clean (a dirty tree
         # would make `git describe --dirty` publish a `-dirty` version).
+        # Keep the parent releaseType: the override replaces the whole publish
+        # block, and dropping it would fall back to electron-builder's draft
+        # default and skip uploads to the already-published release. The inline
+        # JS must stay apostrophe-free so the single-quoted `node -e` script
+        # does not terminate early.
         working-directory: apps/desktop
         run: |
           node -e '
@@ -589,10 +594,6 @@ jobs:
               process.env.RUNNER_TEMP + "/desktop-publish.json",
               JSON.stringify({
                 extends: "file:./electron-builder.yml",
-                // Keep the parent's releaseType so electron-builder uploads to
-                // the already-published GitHub Release (created by GoReleaser)
-                // instead of falling back to its draft default, which can skip
-                // Desktop asset uploads (see electron-builder.yml).
                 publish: { provider: "github", owner, repo, releaseType: "release" },
               }, null, 2),
             );
