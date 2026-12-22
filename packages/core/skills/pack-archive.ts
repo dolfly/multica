@@ -478,6 +478,74 @@ export function isIgnoredArchiveEntry(rel: string): boolean {
   return base === "license" || base === "license.md" || base === "license.txt";
 }
 
+// isLikelyBinaryFilePath reports whether a relative archive path names a
+// binary asset by extension. Restored (DO-698) after DO-375 dropped the
+// upstream export while repurposing its call site in selectSkillArchiveMembers:
+// the fork now packs binary assets instead of discarding them, but the upstream
+// squads packer (packages/core/squads/pack-archive.ts) still imports this
+// predicate to decide what to keep.
+export function isLikelyBinaryFilePath(path: string): boolean {
+  const ext = extensionOf(path);
+  switch (ext) {
+    case ".png":
+    case ".jpg":
+    case ".jpeg":
+    case ".gif":
+    case ".webp":
+    case ".bmp":
+    case ".tiff":
+    case ".ico":
+    case ".heic":
+    case ".ttf":
+    case ".otf":
+    case ".woff":
+    case ".woff2":
+    case ".eot":
+    case ".zip":
+    case ".gz":
+    case ".tar":
+    case ".bz2":
+    case ".7z":
+    case ".rar":
+    case ".pdf":
+    case ".docx":
+    case ".xlsx":
+    case ".pptx":
+    case ".doc":
+    case ".xls":
+    case ".ppt":
+    case ".mp3":
+    case ".mp4":
+    case ".wav":
+    case ".avi":
+    case ".mov":
+    case ".webm":
+    case ".m4a":
+    case ".flac":
+    case ".exe":
+    case ".dll":
+    case ".so":
+    case ".dylib":
+    case ".class":
+    case ".jar":
+    case ".wasm":
+    case ".db":
+    case ".sqlite":
+    case ".sqlite3":
+    case ".pyc":
+      return true;
+    default:
+      return false;
+  }
+}
+
+function extensionOf(path: string): string {
+  const base = path.split("/").pop() ?? path;
+  const i = base.lastIndexOf(".");
+  if (i <= 0) return "";
+  return base.slice(i).toLowerCase();
+}
+
 function stripArchiveExtension(name: string): string {
   return name.replace(/\.(skill|zip)$/i, "");
 }
