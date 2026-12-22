@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/dolfly/infoflow"
 	"github.com/dolfly/infoflow/bot/events"
@@ -21,6 +23,12 @@ import (
 type ChannelDeps struct {
 	Box    *secretbox.Box
 	Logger *slog.Logger
+
+	// GroupHistorySize and GroupHistoryWindow tune the recent-context buffer an
+	// @-addressed group turn inlines into its run context. Zero selects the
+	// production defaults (20 messages / 15 minutes).
+	GroupHistorySize   int
+	GroupHistoryWindow time.Duration
 }
 
 // infoflowChannel is ONE installation's InfoFlow WebSocket session. Every
@@ -41,6 +49,27 @@ type infoflowChannel struct {
 	creds   credentials
 	handler channel.InboundHandler
 	logger  *slog.Logger
+
+	// connectSession wires the SDK and performs the Phase-1/Phase-2 connect.
+	// It is a seam: the zero value uses connectInfoFlowSession (the real SDK);
+	// tests inject a fake so Connect can be exercised without reaching the
+	// InfoFlow gateway.
+	connectSession func(ctx context.Context, c *infoflowChannel) (infoflowSession, error)
+
+	// history records every forwarded group message so an @-addressed turn can
+	// inline the surrounding conversation as context. It is bounded by count
+	// and recency; see group_history.go.
+	history *groupHistoryBuffer
+
+	mu      sync.Mutex
+	session infoflowSession
+}
+
+// infoflowSession is the slice of the SDK's *websocket.Session the channel
+// needs after a successful connect: a teardown hook. It exists so Connect can
+// be tested without reaching the real InfoFlow gateway.
+type infoflowSession interface {
+	Disconnect(ctx context.Context) error
 }
 
 // RegisterInfoFlow registers the InfoFlow factory with the channel registry.
@@ -62,6 +91,7 @@ func RegisterInfoFlow(reg *channel.Registry, deps ChannelDeps) {
 			creds:   creds,
 			handler: cfg.Handler,
 			logger:  logger,
+			history: newGroupHistoryBuffer(deps.GroupHistorySize, deps.GroupHistoryWindow, nil),
 		}, nil
 	})
 }
@@ -80,14 +110,31 @@ func (c *infoflowChannel) Capabilities() channel.Capability {
 	return channel.CapText | channel.CapAttachment | channel.CapRichCard
 }
 
-// Disconnect is a no-op: the SDK session returns from Connect on context
-// cancellation, and the engine.Supervisor owns the lifecycle.
-func (c *infoflowChannel) Disconnect(context.Context) error { return nil }
+// Disconnect tears down the SDK session Connect established, if any. It is
+// safe to call before a successful Connect and more than once: a channel with
+// no live session returns nil.
+func (c *infoflowChannel) Disconnect(ctx context.Context) error {
+	c.mu.Lock()
+	session := c.session
+	c.session = nil
+	c.mu.Unlock()
+	if session == nil {
+		return nil
+	}
+	return session.Disconnect(ctx)
+}
 
 // Connect opens this installation's InfoFlow WebSocket session (authenticated
 // with its own AppKey/AppSecret) and blocks until ctx is cancelled. The SDK owns
 // the socket and its reconnect loop; the engine.Supervisor owns the
 // per-installation lease, so an error here just triggers a supervised redial.
+//
+// The SDK's session.Connect returns as soon as the Phase-2 handshake succeeds,
+// NOT when the link ends. Returning immediately after it would make the
+// Supervisor read a healthy connection as a short-lived one and redial in a
+// tight loop while leaking the live session — the failure that cycled every
+// InfoFlow installation at 35–150 ms. Connect therefore blocks on ctx once the
+// session is up, and Disconnect is what actually tears it down.
 func (c *infoflowChannel) Connect(ctx context.Context) error {
 	if c.handler == nil {
 		return errors.New("infoflow: inbound handler not configured")
@@ -95,25 +142,47 @@ func (c *infoflowChannel) Connect(ctx context.Context) error {
 	if c.creds.AppSecret == "" {
 		return errors.New("infoflow: app secret not configured")
 	}
+	connect := c.connectSession
+	if connect == nil {
+		connect = connectInfoFlowSession
+	}
+	session, err := connect(ctx, c)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.session = session
+	c.mu.Unlock()
+	<-ctx.Done()
+	return nil
+}
+
+// connectInfoFlowSession builds the InfoFlow SDK client, registers the inbound
+// event handlers, and performs the Phase-1/Phase-2 connect. It returns the
+// connected session on success; the caller owns the teardown.
+func connectInfoFlowSession(ctx context.Context, c *infoflowChannel) (infoflowSession, error) {
 	client, err := infoflow.NewClient(infoflow.Config{AppKey: c.creds.AppKey, AppSecret: c.creds.AppSecret})
 	if err != nil {
-		return fmt.Errorf("infoflow: build client: %w", err)
+		return nil, fmt.Errorf("infoflow: build client: %w", err)
 	}
 	handle := func(ctx context.Context, ev events.Event) error {
 		return c.onEvent(ctx, ev)
 	}
 	// Register both namespaces; the dispatcher routes by ChatType.
 	if err := client.Bot.Events.On("private.*", handle); err != nil {
-		return fmt.Errorf("infoflow: register private events: %w", err)
+		return nil, fmt.Errorf("infoflow: register private events: %w", err)
 	}
 	if err := client.Bot.Events.On("group.*", handle); err != nil {
-		return fmt.Errorf("infoflow: register group events: %w", err)
+		return nil, fmt.Errorf("infoflow: register group events: %w", err)
 	}
 	session, err := client.Bot.WebSocket.NewSession(websocket.SessionOptions{})
 	if err != nil {
-		return fmt.Errorf("infoflow: build session: %w", err)
+		return nil, fmt.Errorf("infoflow: build session: %w", err)
 	}
-	return session.Connect(ctx)
+	if err := session.Connect(ctx); err != nil {
+		return nil, err
+	}
+	return session, nil
 }
 
 // onEvent normalizes one SDK event and hands it to the engine. Non-message
@@ -137,6 +206,15 @@ func (c *infoflowChannel) onEvent(ctx context.Context, ev events.Event) error {
 			"decision", triggerDecisionLabel(verdict.Addressed),
 			"reason", verdict.Reason,
 		)
+		// Record every forwarded group message (addressed or not) so an
+		// @-addressed turn can inline the surrounding conversation. Recording
+		// is NOT the trigger decision: the engine's gate still drops chatter.
+		if c.history != nil {
+			c.history.record(in.Source.ChatID, in.MessageID, in.Source.SenderID, in.Text)
+		}
+	}
+	if in.Source.ChatType == channel.ChatTypeGroup && verdict.Addressed && c.history != nil {
+		c.history.inlineRecentContext(&in)
 	}
 	if err := c.handler(ctx, in); err != nil {
 		return fmt.Errorf("infoflow: handle inbound: %w", err)
