@@ -6,7 +6,9 @@ on:
     # (fork fix releases are cut from it), so both need CI on push.
     branches: [main, dev]
   pull_request:
-    branches: [main]
+    # Fork PRs land on `dev` (the integration branch), not `main`; without
+    # `dev` here a fork PR runs no checks at all (DO-712).
+    branches: [main, dev]
   merge_group:
   schedule:
     - cron: "23 3 * * *"
