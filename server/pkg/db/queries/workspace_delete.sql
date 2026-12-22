@@ -410,6 +410,13 @@ deleted_draft_restores AS (
     DELETE FROM chat_draft_restore
     WHERE chat_session_id IN (SELECT id FROM ws_sessions)
 ),
+-- = ANY(ARRAY(...)) probes the primary key once per session of this workspace.
+-- With IN, a generic plan that expects a large session set hashes it and reads
+-- every workspace's rows instead (MUL-11712).
+deleted_chat_session_agent_states AS (
+    DELETE FROM chat_session_agent_state
+    WHERE chat_session_id = ANY(ARRAY(SELECT id FROM ws_sessions))
+),
 deleted_chat_wakeups AS (
     DELETE FROM chat_wakeup WHERE workspace_id = $1
 ),
@@ -427,8 +434,9 @@ deleted_comment_delivery_obligations AS (
 ),
 -- Issue and comment reactions, and activity on an issue, were deleted page by
 -- page (deleteWorkspaceIssueLeaves). What is left is activity with no issue: the
--- agent environment audit rows. idx_activity_log_issue_keyset finds them as its
--- issue_id IS NULL entries, which only those rows have.
+-- agent environment audit rows. idx_activity_log_unlinked_workspace (migration
+-- 963) indexes exactly those rows by workspace; the issue_id IS NULL entries of
+-- idx_activity_log_issue_keyset hold every workspace's (MUL-11712).
 deleted_unlinked_activity AS (
     DELETE FROM activity_log WHERE workspace_id = $1 AND issue_id IS NULL
 ),
@@ -762,7 +770,31 @@ deleted_triggers AS (
 DELETE FROM autopilot_rule_version
 WHERE autopilot_rule_version.workspace_id = $1;
 
+-- name: LockWorkspaceAutopilotsForDelete :exec
+-- Run right before DeleteWorkspaceAutopilots, which would take the same row
+-- locks at the same point, so teardown's lock order is unchanged.
+--
+-- The write fence for the autopilots' runs and triggers. CreateAutopilotRun and
+-- CreateAutopilotTrigger take FOR KEY SHARE on the autopilot, so a run or
+-- trigger written after DeleteWorkspaceAutopilotRuns or
+-- DeleteWorkspaceAutopilotChildren swept the table has either committed before
+-- this lock, and DeleteWorkspaceAutopilots, a later statement, deletes it; or it
+-- waits, finds the autopilot gone, and writes no row. That is what the
+-- autopilot_id foreign keys' cascade did (MUL-11571).
+SELECT 1 FROM autopilot WHERE autopilot.workspace_id = $1 FOR UPDATE;
+
 -- name: DeleteWorkspaceAutopilots :exec
+-- After LockWorkspaceAutopilotsForDelete: deletes the runs and triggers written
+-- since the earlier steps, then the autopilots.
+WITH ws_autopilots AS MATERIALIZED (
+    SELECT id FROM autopilot WHERE autopilot.workspace_id = $1
+),
+deleted_late_runs AS (
+    DELETE FROM autopilot_run WHERE autopilot_id IN (SELECT id FROM ws_autopilots)
+),
+deleted_late_triggers AS (
+    DELETE FROM autopilot_trigger WHERE autopilot_id IN (SELECT id FROM ws_autopilots)
+)
 DELETE FROM autopilot WHERE autopilot.workspace_id = $1;
 
 -- name: DeleteWorkspacePullRequests :exec
@@ -779,8 +811,25 @@ WITH deleted_github_installations AS (
 )
 DELETE FROM vcs_connection WHERE vcs_connection.workspace_id = $1;
 
+-- name: LockWorkspaceSquadsForDelete :exec
+-- Run right before DeleteWorkspaceSquadsAndSkills, which would take the same
+-- row locks at the same point, so teardown's lock order is unchanged.
+--
+-- The write fence for squad members. AddSquadMember takes FOR KEY SHARE on the
+-- squad, so a member added after DeleteWorkspaceLeafData swept the table has
+-- either committed before this lock, and DeleteWorkspaceSquadsAndSkills, a later
+-- statement, deletes it; or it waits, finds the squad gone, and writes no row.
+-- That is what the squad_id foreign key's cascade did (MUL-11571).
+SELECT 1 FROM squad WHERE squad.workspace_id = $1 FOR UPDATE;
+
 -- name: DeleteWorkspaceSquadsAndSkills :exec
-WITH deleted_squads AS (
+-- After LockWorkspaceSquadsForDelete: deletes the squad members added since
+-- DeleteWorkspaceLeafData, then the squads.
+WITH deleted_late_squad_members AS (
+    DELETE FROM squad_member
+    WHERE squad_id IN (SELECT squad.id FROM squad WHERE squad.workspace_id = $1)
+),
+deleted_squads AS (
     DELETE FROM squad WHERE squad.workspace_id = $1
 ),
 deleted_skill_versions AS (

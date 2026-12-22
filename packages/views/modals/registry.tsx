@@ -5,6 +5,8 @@ import { useModalStore } from "@multica/core/modals";
 import { CreateIssueDialog } from "./create-issue-dialog";
 import { CreateProjectModal } from "./create-project";
 import { CreateSquadModal } from "./create-squad";
+import { ExportSquadModal } from "./export-squad";
+import { ImportSquadModal } from "./import-squad";
 import { FeedbackModal } from "./feedback";
 import { KeyboardShortcutsModal } from "./keyboard-shortcuts";
 import { SetParentIssueModal } from "./set-parent-issue";
@@ -20,6 +22,7 @@ import { RunConfirmModal } from "./run-confirm";
 import { InboxSnoozeDialog } from "../inbox/components/inbox-snooze-dialog";
 import { WorkflowHandoffModal } from "./workflow-handoff";
 import { LimitRecoveryDialog } from "./limit-recovery-dialog";
+import { ThemeStoreModal } from "../settings/components/themes-dialog";
 
 type ActiveModalName = NonNullable<ReturnType<typeof useModalStore.getState>["modal"]>;
 
@@ -132,6 +135,28 @@ export function ModalRegistry() {
           />
         );
         break;
+      case "export-squad":
+        activeModal = (
+          <ExportSquadModal
+            key={sessionKey}
+            open={isOpen}
+            onClose={close}
+            onOpenChangeComplete={handleOpenChangeComplete}
+            data={currentData}
+          />
+        );
+        break;
+      case "import-squad":
+        activeModal = (
+          <ImportSquadModal
+            key={sessionKey}
+            open={isOpen}
+            onClose={close}
+            onOpenChangeComplete={handleOpenChangeComplete}
+            data={currentData}
+          />
+        );
+        break;
       case "feedback":
         activeModal = (
           <FeedbackModal
@@ -146,6 +171,16 @@ export function ModalRegistry() {
       case "keyboard-shortcuts":
         activeModal = (
           <KeyboardShortcutsModal
+            key={sessionKey}
+            open={isOpen}
+            onClose={close}
+            onOpenChangeComplete={handleOpenChangeComplete}
+          />
+        );
+        break;
+      case "theme-store":
+        activeModal = (
+          <ThemeStoreModal
             key={sessionKey}
             open={isOpen}
             onClose={close}

@@ -29,6 +29,7 @@ import {
   ChatMessageSkeleton,
   type ChatMessageEnterTransition,
 } from "./components/chat-message-list";
+import { hasOrderedFollowUps } from "@multica/core/chat/pending";
 import { ChatInput } from "./components/chat-input";
 import { ChatQueue } from "./components/chat-queue";
 import { ChatWakeupStrip, useChatWakeups } from "./components/chat-wakeups";
@@ -474,9 +475,7 @@ export function ChatPage() {
         {statusBanner}
       </CollapsibleSlot>
 
-      <div className="px-4">
-        <ChatAppRequests sessionId={c.activeSessionId} />
-      </div>
+      <ChatAppRequests sessionId={c.activeSessionId} />
 
       <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
         <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={wakeups} />
@@ -512,6 +511,7 @@ export function ChatPage() {
           isRunning={!!c.pendingTaskId}
           allowSubmitWhileRunning={c.pendingTask?.supports_queue === true}
           canSteerWhileRunning={c.pendingTask?.can_supplement}
+          hasOrderedFollowUps={hasOrderedFollowUps(c.pendingTask)}
           disabled={!canSend}
           noAgent={c.noAgent}
           agentArchived={c.isAgentArchived}
