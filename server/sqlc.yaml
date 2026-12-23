@@ -5,10 +5,13 @@ sql:
     # sqlc applies schema files in list order, and each glob expands in
     # lexical order. Listing the three-digit migrations before the four-digit
     # ones keeps numeric order, so 1000_* is applied after 999_* (and not
-    # between 100_* and 101_*), as the migrate command does.
+    # between 100_* and 101_*), as the migrate command does. The six-digit
+    # glob catches fork-owned migrations in the reserved 900000+ range
+    # (e.g. 900001_skill_file_binary), which upstream's shorter globs miss.
     schema: &migrations
       - "migrations/[0-9][0-9][0-9]_*.up.sql"
       - "migrations/[0-9][0-9][0-9][0-9]_*.up.sql"
+      - "migrations/[0-9][0-9][0-9][0-9][0-9][0-9]_*.up.sql"
     gen:
       go:
         package: "db"
