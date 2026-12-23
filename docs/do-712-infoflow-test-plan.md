@@ -67,3 +67,40 @@ go test -race -count=1 ./internal/integrations/infoflow/...
 改动面集中在 infoflow 适配层（4 文件，+596/-8），未触碰引擎、DB schema、其它通道。
 `Disconnect` 由 no-op 变为真实拆除：唯一行为变化，已被生命周期用例覆盖；
 SDK 内部自动重连（无限次、120s 间隔）继续负责瞬断恢复，通道层不再感知瞬断。
+
+---
+
+# 第二轮（PO 退回后）：真实 @ 结构解析 + 机器人身份回填
+
+范围：PR [#364](https://github.com/dolfly/multica/pull/364)（`do-712-infoflow-at-parse` → `dev`）。
+PO rd_verify 实证两处独立缺陷：A. 适配器只认文档契约形状（`message.body` + `atuserids` + `content`），
+认不出线上真实形状（`message.content.blocks[]` 的 `agentId`/`robotName`/`text` + `ext.mentions[]`）；
+B. `parseRobotIdentity` 只剥一层 `data` 信封（真实为两层），身份探测永远 nil → 门禁永久宽松 → 群内双 bot 互相唤醒。
+
+## 第一轮教训（流程改进已落地）
+
+PO 指出：一轮 fixture 100% 按文档契约手写、从未覆盖真实 payload——缺陷因此通过 rd_test。
+二轮 TO 独立用例**全部以 PO 逐字节抓取的生产 payload 为基准**（见 `inbound_production_capture_test.go` 顶部常量）。
+
+## TO 二轮独立用例（8 函数 / 16 断言点，测试 PR 随本卡提交）
+
+| 用例 | 钉住的契约 |
+| --- | --- |
+| `TestProductionCapture_AtJianzhuAddressed` | 逐字节真实捕获（@见著，content 对象形态）→ addressed、text 提取（去 @、TrimSpace）、CommandText 同步 |
+| `TestProductionCapture_AtJianzhuContentAsString` | 同一捕获 content 以 JSON 字符串形态传输 → 同样可解析 |
+| `TestProductionCapture_PlainTextMentionNeverTriggers` | 真实负例（手打 `@mika `，mentions 空）→ 永不触发 |
+| `TestProductionCapture_TwoBotsOneMention` | 生产双 bot 场景：一条真实 @见著 经 resolver，见著(43120) `at_agent_match` 触发、DO(56936) `at_agent_miss` 丢弃——双触发修复的端到端证明 |
+| `TestProductionCapture_AtDOSelectsDO` | 镜像：@DO 触发 DO、见著丢弃；robotName 不漏入 text |
+| `TestProductionCapture_MentionsOnlyAddressing` | 无 AT 块、仅 `ext.mentions` → 仍判定 addressed（冗余权威源） |
+| `TestGroupMessageParts_LegacyAndLiveUnion` | 同一消息同时带文档 body 与真实 blocks：文本按优先级取 body，addressing 取去重并集 |
+| `TestParseRobotIdentity_DeepNestingAndTermination` | 三层信封、data 为 string/null/array、裸 body 等 8 形态全部有界终止 |
+| `TestBackfillRobotIdentity_WriteReadRoundTrip` | 自愈合闭环：回填写入的 JSON == `robotIdentityFromConfig` 可读 == resolver 可用（写读格式不一致则门禁依旧宽松） |
+| `TestProductionCapture_AgentIdStringTolerated` | agentId 字符串形态容错；垃圾 id 绝不猜测 |
+
+运行：`cd server && go test -race -count=1 ./internal/integrations/infoflow/...`（go1.27.3 实测全绿）。
+
+## 遗留（不阻断）
+
+- `extractMedia` 仍只读 `message.body`，真实 `content.blocks` 里的图片/文件未扩展（GO 已声明，PO 修复规格未列，属既有行为）。
+- 身份回填发生在 channel 工厂 build 时（best-effort，探针 3s/写库 5s 超时，失败仅 warn）；部署后两条存量安装在首次建链时自愈，rd_verify 可核对 `config.robot` 已写回 + @ 单 bot 单触发。
+- `extractText` 兜底：`content` 为「无 blocks 键的 JSON 字符串」时整串落入 Text（理论形态，线上未见；建议级）。
