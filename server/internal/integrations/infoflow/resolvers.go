@@ -116,6 +116,15 @@ func (groupAddressingResolver) GroupAddressedToBot(_ context.Context, inst engin
 			firstMiss = "at_user_miss"
 		}
 	}
+	if len(a.AtRobotIDs) > 0 && robot.ImID != 0 {
+		evaluated++
+		if containsInt64(a.AtRobotIDs, robot.ImID) {
+			return true, "at_robot_match"
+		}
+		if firstMiss == "" {
+			firstMiss = "at_robot_miss"
+		}
+	}
 	if a.TargetAgentID != 0 && robot.AgentID != 0 {
 		evaluated++
 		if a.TargetAgentID == robot.AgentID {
@@ -137,7 +146,7 @@ func (groupAddressingResolver) GroupAddressedToBot(_ context.Context, inst engin
 	switch {
 	case a.CommandName != "":
 		return true, "command"
-	case len(a.AtAgentIDs) > 0 || len(a.AtUserIDs) > 0 || a.TargetAgentID != 0:
+	case len(a.AtAgentIDs) > 0 || len(a.AtUserIDs) > 0 || len(a.AtRobotIDs) > 0 || a.TargetAgentID != 0:
 		return true, "addressed_without_identity"
 	default:
 		return msg.AddressedToBot, "adapter_verdict"

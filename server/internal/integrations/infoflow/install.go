@@ -240,7 +240,10 @@ func robotIdentityFromBody(body map[string]any) *robotIdentity {
 		identity.AgentID = id
 	}
 	identity.UserIDs = firstStringSlice(body, "userId", "userid", "user_id", "uuapId", "uuap_id")
-	if identity.AgentID == 0 && len(identity.UserIDs) == 0 {
+	if id := firstInt64(body, "imId", "imid", "im_id"); id != 0 {
+		identity.ImID = id
+	}
+	if identity.AgentID == 0 && len(identity.UserIDs) == 0 && identity.ImID == 0 {
 		return nil
 	}
 	return identity
