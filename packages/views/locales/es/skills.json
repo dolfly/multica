@@ -205,7 +205,8 @@
       "mode_preview": "Vista previa",
       "mode_edit": "Editar",
       "mode_raw": "Texto plano",
-      "binary_read_only": "Archivo binario (solo lectura)"
+      "binary_read_only": "Archivo binario (solo lectura)",
+      "link_unavailable": "Esta skill no incluye el archivo enlazado."
     },
     "toast_saved_version": "Guardado como v{{version}}",
     "toast_view_history": "Ver historial",
