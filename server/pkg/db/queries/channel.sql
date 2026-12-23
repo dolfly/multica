@@ -482,6 +482,16 @@ SET config     = jsonb_set(config, '{region}', '"lark"'),
 WHERE channel_type = 'feishu'
   AND config ->> 'region' = 'feishu';
 
+-- name: SetChannelInstallationRobotIdentity :exec
+-- Self-healing backfill: persist a robot identity learned out-of-band (a
+-- re-probe after the identity parser was fixed) onto an installation whose
+-- config lacked one. Idempotent; only touches the robot key. robot is the
+-- adapter's robotIdentity JSON ({agent_id, user_ids}).
+UPDATE channel_installation
+SET config     = jsonb_set(config, '{robot}', sqlc.arg('robot')::jsonb),
+    updated_at = now()
+WHERE id = sqlc.arg('id');
+
 -- name: AcquireChannelWSLease :one
 -- Atomically claims the WebSocket lease. CAS predicate accepts when no
 -- holder exists, the holder expired, or the holder is us (renewal).

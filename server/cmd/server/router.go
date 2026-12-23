@@ -1506,7 +1506,16 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				h.DeclareChannelFileDelivery(string(infoflow.TypeInfoFlow))
 			}
 			infoflow.NewOutbound(queries, box, slog.Default(), infoflowOutboundOpts...).Register(bus)
-			infoflow.RegisterInfoFlow(channelRegistry, infoflow.ChannelDeps{Box: box, Logger: slog.Default()})
+			infoflow.RegisterInfoFlow(channelRegistry, infoflow.ChannelDeps{
+				Box:    box,
+				Logger: slog.Default(),
+				RobotIdentityBackfill: func(ctx context.Context, installationID pgtype.UUID, robotJSON []byte) error {
+					return queries.SetChannelInstallationRobotIdentity(ctx, db.SetChannelInstallationRobotIdentityParams{
+						ID:    installationID,
+						Robot: robotJSON,
+					})
+				},
+			})
 			installSvc, ierr := infoflow.NewInstallService(queries, pool, box, slog.Default())
 			if ierr != nil {
 				slog.Error("infoflow: InstallService init failed; install disabled", "error", ierr)

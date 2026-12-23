@@ -202,20 +202,39 @@ func probeRobotIdentity(ctx context.Context, appKey, appSecret, baseURL string) 
 // generic "id" could be a row id rather than the agent id, and learning a wrong
 // id would make the trigger gate drop messages that really were addressed to
 // this robot. Unknown shapes return nil ("identity unknown"), never a guess.
+//
+// The live /imRobot/detail route nests the identity two `data` envelopes deep
+// ({"code":"ok","data":{...,"data":{"agentId":...}}}); the documented shape
+// had one. parseRobotIdentity therefore descends through `data` envelopes until
+// it reaches a level that either carries a usable identity or has no further
+// `data` key.
 func parseRobotIdentity(raw json.RawMessage) *robotIdentity {
 	if len(raw) == 0 {
 		return nil
 	}
-	var envelope struct {
-		Data json.RawMessage `json:"data"`
+	for {
+		var body map[string]any
+		if json.Unmarshal(raw, &body) != nil {
+			return nil
+		}
+		if identity := robotIdentityFromBody(body); identity != nil {
+			return identity
+		}
+		next, ok := body["data"].(map[string]any)
+		if !ok {
+			return nil
+		}
+		encoded, err := json.Marshal(next)
+		if err != nil {
+			return nil
+		}
+		raw = encoded
 	}
-	if json.Unmarshal(raw, &envelope) == nil && len(envelope.Data) > 0 {
-		raw = envelope.Data
-	}
-	var body map[string]any
-	if json.Unmarshal(raw, &body) != nil {
-		return nil
-	}
+}
+
+// robotIdentityFromBody extracts a robot identity from one already-decoded
+// envelope level. It returns nil when this level carries no agent id / user id.
+func robotIdentityFromBody(body map[string]any) *robotIdentity {
 	identity := &robotIdentity{}
 	if id := firstInt64(body, "agentId", "agentid", "agent_id"); id != 0 {
 		identity.AgentID = id

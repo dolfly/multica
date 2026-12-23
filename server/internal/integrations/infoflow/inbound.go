@@ -275,12 +275,83 @@ func hasExplicitTriggerPrefix(text string) bool {
 	return false
 }
 
+// groupMessageParts returns the ordered part arrays a group message may carry,
+// in priority order. InfoFlow's live forward stream puts the parts under
+// message.content.blocks (content may be a raw JSON string or an object) and
+// sometimes message.blocks; the documented contract used message.body. All
+// shapes are returned so one inbound message parses regardless of which sender
+// produced it.
+func groupMessageParts(message map[string]any) [][]any {
+	var groups [][]any
+	if body, ok := message["body"].([]any); ok {
+		groups = append(groups, body)
+	}
+	if blocks, ok := message["blocks"].([]any); ok {
+		groups = append(groups, blocks)
+	}
+	switch content := message["content"].(type) {
+	case map[string]any:
+		if blocks, ok := content["blocks"].([]any); ok {
+			groups = append(groups, blocks)
+		}
+	case string:
+		if blocks := parseContentBlocks(content); len(blocks) > 0 {
+			groups = append(groups, blocks)
+		}
+	}
+	return groups
+}
+
+// parseContentBlocks tries to read a blocks array out of a JSON-encoded
+// message.content string. It returns nil when the string is a plain text body
+// or is not a JSON object carrying a blocks key.
+func parseContentBlocks(raw string) []any {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var obj map[string]any
+	if json.Unmarshal([]byte(raw), &obj) != nil {
+		return nil
+	}
+	blocks, _ := obj["blocks"].([]any)
+	return blocks
+}
+
+// textFromParts flattens the TEXT / MD parts of one part array into a single
+// plain-text string, accepting both the documented "content" key and the live
+// "text" key. Non-text parts (AT / CMD / media) are skipped.
+func textFromParts(parts []any) string {
+	var b strings.Builder
+	for _, item := range parts {
+		part, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		kind := strings.ToUpper(firstString(part, "type", "Type"))
+		if kind != "TEXT" && kind != "MD" {
+			continue
+		}
+		content := firstString(part, "content", "Content", "text", "Text")
+		if content == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(content)
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // extractGroupAddressing reads the addressing nodes off a group message body.
 // It returns nil when the body carries none, which is the common case: a
 // message forwarded to every robot in the group is idle chatter unless a node
 // names somebody. Both the documented v37 shape ("atusers") and the older
-// "atuserids" / "atagentids" spellings are accepted, as is the legacy
-// message.header.extra.at form, because the transport is protocol-open and the
+// "atuserids" / "atagentids" spellings are accepted, as are the live
+// message.content.blocks shape (AT blocks carrying a numeric "agentId" plus a
+// display "robotName") and message.ext.mentions[].agentId, and the legacy
+// message.header.extra.at form — because the transport is protocol-open and the
 // provider's own senders disagree on the key.
 func extractGroupAddressing(payload map[string]any) *groupAddressing {
 	message, ok := payload["message"].(map[string]any)
@@ -289,7 +360,7 @@ func extractGroupAddressing(payload map[string]any) *groupAddressing {
 	}
 	out := &groupAddressing{}
 	found := false
-	if parts, ok := message["body"].([]any); ok {
+	for _, parts := range groupMessageParts(message) {
 		for _, item := range parts {
 			part, ok := item.(map[string]any)
 			if !ok {
@@ -303,11 +374,31 @@ func extractGroupAddressing(payload map[string]any) *groupAddressing {
 				}
 				out.AtUserIDs = appendUniqueStrings(out.AtUserIDs, firstStringSlice(part, "atusers", "atuserids", "atUserIds", "atUserIDs")...)
 				out.AtAgentIDs = appendUniqueInt64(out.AtAgentIDs, firstInt64Slice(part, "atagentids", "atAgentIds", "atAgentIDs")...)
+				// Live shape: an AT block names the addressed agent by its numeric
+				// id under "agentId" (plus a display "robotName" we tolerate but
+				// do not treat as an id).
+				out.AtAgentIDs = appendUniqueInt64(out.AtAgentIDs, firstInt64(part, "agentId", "agentid", "agent_id"))
 			case "CMD":
 				found = true
 				out.CommandName = firstNonEmpty(out.CommandName, firstString(part, "commandname", "commandName"))
 				if target := firstInt64(part, "targetAgentId", "targetAgentID", "targetagentid"); target != 0 {
 					out.TargetAgentID = target
+				}
+			}
+		}
+	}
+	// Live shape also records the addressed agents under message.ext.mentions[]
+	// (the authoritative "who was @'d" list, redundant with the AT block).
+	if ext := firstMap(message, "ext"); ext != nil {
+		if mentions, ok := ext["mentions"].([]any); ok {
+			for _, item := range mentions {
+				mention, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				if id := firstInt64(mention, "agentId", "agentid", "agent_id"); id != 0 {
+					out.AtAgentIDs = appendUniqueInt64(out.AtAgentIDs, id)
+					found = true
 				}
 			}
 		}
@@ -335,29 +426,17 @@ func extractGroupAddressing(payload map[string]any) *groupAddressing {
 func extractText(payload map[string]any, group bool) string {
 	if group {
 		if message, ok := payload["message"].(map[string]any); ok {
-			if body, ok := message["body"].([]any); ok {
-				var b strings.Builder
-				for _, item := range body {
-					part, ok := item.(map[string]any)
-					if !ok {
-						continue
-					}
-					kind := strings.ToUpper(firstString(part, "type", "Type"))
-					if kind != "TEXT" && kind != "MD" {
-						continue
-					}
-					if content := firstString(part, "content", "Content"); content != "" {
-						if b.Len() > 0 {
-							b.WriteByte('\n')
-						}
-						b.WriteString(content)
-					}
-				}
-				if b.Len() > 0 {
-					return strings.TrimSpace(b.String())
+			for _, parts := range groupMessageParts(message) {
+				if text := textFromParts(parts); text != "" {
+					return text
 				}
 			}
-			return strings.TrimSpace(firstString(message, "content", "Content"))
+			// Fallback: a literal string body carried directly under content
+			// (not a blocks envelope, which groupMessageParts already handled).
+			if raw, ok := message["content"].(string); ok && parseContentBlocks(raw) == nil {
+				return strings.TrimSpace(raw)
+			}
+			return ""
 		}
 		return strings.TrimSpace(firstString(payload, "content", "Content"))
 	}
