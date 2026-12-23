@@ -104,3 +104,47 @@ PO 指出：一轮 fixture 100% 按文档契约手写、从未覆盖真实 paylo
 - `extractMedia` 仍只读 `message.body`，真实 `content.blocks` 里的图片/文件未扩展（GO 已声明，PO 修复规格未列，属既有行为）。
 - 身份回填发生在 channel 工厂 build 时（best-effort，探针 3s/写库 5s 超时，失败仅 warn）；部署后两条存量安装在首次建链时自愈，rd_verify 可核对 `config.robot` 已写回 + @ 单 bot 单触发。
 - `extractText` 兜底：`content` 为「无 blocks 键的 JSON 字符串」时整串落入 Text（理论形态，线上未见；建议级）。
+
+---
+
+# 第三轮（生产实抓 WS 帧）：robotid + targetAgentId
+
+范围：PR [#366](https://github.com/dolfly/multica/pull/366)（`do-712-infoflow-live-ws-shape` → `dev`）。
+根因（PO 生产 tcpdump 实抓坐实）：round-2 解析照「平台读接口」形状写，而生产 WS 事件帧是另一套——
+AT 块在 `message.body[]`、@ 标识是 `robotid`（机器人 IM id）+`name`、定向事件 `MESSAGE_RECEIVE` 带顶层
+`targetAgentId`；一条群消息平台发 `ALL_MESSAGE_FORWARD`（全员、无 target）与 `MESSAGE_RECEIVE`（被 @ 者）两副本，
+FORWARD 先到约 250ms 且同 message_id 先占去重 → FORWARD 副本必须凭 `robotid` 判定「@ 的是不是我」。
+
+## 修复核对（TO 逐行 diff 审查）
+
+- AT 块读 `robotid`→`AtRobotIDs`；顶层 `targetAgentId`→`TargetAgentID`；resolver 增 `at_robot_match`/`at_robot_miss`；
+  `robotIdentity` 增 `ImID`（详情 API `imId`），回填条件改为「缺 ImID 即重探测」——fix.4 存量安装自动补 IM id。
+- 一处确认无虞：真实帧 `header.messageid` 是**数字**（开发模板 fixture 误作字符串）；SDK dispatcher
+  用 `UseNumber()` 解码、`firstString` 有 `json.Number` 分支，数字 id 正确强制为字符串（本批测试钉死）。
+
+## TO 三轮独立用例（5 函数 / 20 断言点，测试 PR 随本卡提交）
+
+**按 PO 回归守卫：fixture 全部来自 PO 逐字节实抓的 7 帧**（仅裁剪适配器不读的 infoflowSign/opencode，PO 明确授权）。
+
+| 用例 | 钉住的契约 |
+| --- | --- |
+| `TestWSFrames_ByteExactDecode` | 7 帧逐字节过 SDK dispatcher+适配器：数字 messageid 强制为字符串、chat `g:13851200`、sender、text 提取（AT 块不漏入） |
+| `TestWSFrames_GateMatrix` | 7 帧 × 双安装全投递矩阵：@ 我 `at_robot_match`、@ 它 `at_robot_miss`；多 @ 的 FORWARD 副本双 bot 均触发（DO 根本收不到定向 RECEIVE 的场景） |
+| `TestWSFrames_ForwardAloneDeliversRun` | 按实抓时序（FORWARD 先到）模拟：仅凭 FORWARD 副本即产出可下发 run，raw addressing 带目标 robotid |
+| `TestWSFrames_PlainTextDerivationNotAddressed` | 从真实帧派生纯文本变体（去 AT 块）→ 不触发但仍解码（群聊上下文不丢） |
+| `TestBackfill_MissingImIDReprobes` | fix.4 身份（仅 AgentID）必重探测补 ImID；完整身份跳过 |
+| `TestRobotIdentity_ImIDRoundTrip` | 详情 API `imId` → 解析 → 回填写入 JSON → 读回 → resolver 判真实帧，写读判三方一致 |
+
+运行：`cd server && go test -race -count=1 ./internal/integrations/infoflow/...`（go1.27.3 实测全绿）。
+
+## 验收口径微调（GO 提醒，PO 已认同语义）
+
+「该 message_id 无 drop 行」需修正：定向 RECEIVE 晚于 FORWARD 会被去重成 `drop_reason=duplicate`，另一 bot 的
+FORWARD 落 `at_robot_miss`——这是「一条消息多副本+去重」的固有结果。判据应为：
+**`decision=trigger > 0` + 新建 run 含 `<recent_context>` + 跨 bot 不误唤醒**。
+
+## 遗留（不阻断）
+
+- `header.at.atrobotids` 真实帧中恒为空数组，解析未读该字段；若平台未来填充，可作第三冗余源（建议级）。
+- 身份未知（探针失败）时门禁保持宽松 fail-open（既有语义，回填后自愈）。
+- `extractMedia` 仍只读 `message.body` 的媒体部件（真实帧未含媒体，既有行为）。
