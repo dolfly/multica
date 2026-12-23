@@ -195,7 +195,8 @@
       "mode_preview": "预览",
       "mode_edit": "编辑",
       "mode_raw": "纯文本",
-      "binary_read_only": "二进制文件（只读）"
+      "binary_read_only": "二进制文件（只读）",
+      "link_unavailable": "当前 skill 不包含该链接指向的文件。"
     },
     "versions": {
       "list_aria": "skill 版本",

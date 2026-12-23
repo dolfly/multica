@@ -228,6 +228,7 @@
       "mode_edit": "Редактирование",
       "mode_raw": "Обычный текст",
       "binary_read_only": "Двоичный файл (только чтение)",
+      "link_unavailable": "В этом навыке нет связанного файла.",
       "supporting_few": "Дополнительные {{count}}",
       "supporting_many": "Дополнительные {{count}}"
     },

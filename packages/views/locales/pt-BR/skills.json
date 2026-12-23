@@ -207,7 +207,8 @@
       "mode_preview": "Pré-visualização",
       "mode_edit": "Editar",
       "mode_raw": "Texto simples",
-      "binary_read_only": "Arquivo binário (somente leitura)"
+      "binary_read_only": "Arquivo binário (somente leitura)",
+      "link_unavailable": "Esta skill não inclui o arquivo vinculado."
     },
     "versions": {
       "list_aria": "Versões da skill",
