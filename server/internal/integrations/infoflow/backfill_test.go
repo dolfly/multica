@@ -28,8 +28,8 @@ func TestBackfillRobotIdentity(t *testing.T) {
 		}
 	})
 
-	t.Run("known identity skips probe and persist", func(t *testing.T) {
-		raw := mustJSON(t, installConfig{AppID: "appkey", Robot: &robotIdentity{AgentID: 77}})
+	t.Run("complete identity skips probe and persist", func(t *testing.T) {
+		raw := mustJSON(t, installConfig{AppID: "appkey", Robot: &robotIdentity{AgentID: 77, ImID: 4100000001}})
 		probed, persisted := false, false
 		backfillRobotIdentity(ctx, func(context.Context, pgtype.UUID, []byte) error { persisted = true; return nil },
 			channel.Config{ID: id, Raw: raw}, creds, logger,
@@ -38,7 +38,24 @@ func TestBackfillRobotIdentity(t *testing.T) {
 				return &robotIdentity{AgentID: 99}
 			})
 		if probed || persisted {
-			t.Fatalf("known identity still probed/persisted: probed=%v persisted=%v", probed, persisted)
+			t.Fatalf("complete identity still probed/persisted: probed=%v persisted=%v", probed, persisted)
+		}
+	})
+
+	t.Run("partial identity (agentId only) re-probes for imId", func(t *testing.T) {
+		// Round-2 rows were backfilled with agentId but no imId; they must
+		// re-probe so the IM id lands and the FORWARD-copy gate can judge
+		// "robotid == my imId".
+		raw := mustJSON(t, installConfig{AppID: "appkey", Robot: &robotIdentity{AgentID: 77}})
+		probed := false
+		backfillRobotIdentity(ctx, func(context.Context, pgtype.UUID, []byte) error { return nil },
+			channel.Config{ID: id, Raw: raw}, creds, logger,
+			func(context.Context, string, string, string) *robotIdentity {
+				probed = true
+				return &robotIdentity{AgentID: 77, ImID: 4100000001}
+			})
+		if !probed {
+			t.Fatal("partial identity did not re-probe")
 		}
 	})
 

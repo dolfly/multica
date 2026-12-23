@@ -117,8 +117,8 @@ func backfillRobotIdentity(ctx context.Context, persist func(context.Context, pg
 		return
 	}
 	stored := robotIdentityFromConfig(cfg.Raw)
-	if stored.AgentID != 0 || len(stored.UserIDs) != 0 {
-		return // already known
+	if stored.AgentID != 0 && stored.ImID != 0 {
+		return // already complete (user ids are optional on some robots)
 	}
 	probed := probe(ctx, creds.AppKey, creds.AppSecret, "")
 	if probed == nil {

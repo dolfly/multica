@@ -65,6 +65,12 @@ type installConfig struct {
 type robotIdentity struct {
 	AgentID int64    `json:"agent_id,omitempty"`
 	UserIDs []string `json:"user_ids,omitempty"`
+	// ImID is the robot's IM id — the id the live WS AT block carries under
+	// "robotid" and the robot detail API returns under "imId". It is the only
+	// addressing signal on the ALL_MESSAGE_FORWARD broadcast copies (which have
+	// no top-level targetAgentId), so the gate needs it to tell "@ me" from
+	// "@ the other robot" on those copies.
+	ImID int64 `json:"im_id,omitempty"`
 }
 
 // robotIdentityFromConfig reads the learned robot identity out of a stored

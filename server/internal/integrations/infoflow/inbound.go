@@ -57,6 +57,7 @@ type groupAddressing struct {
 	AtAll         bool     `json:"at_all,omitempty"`
 	AtUserIDs     []string `json:"at_user_ids,omitempty"`
 	AtAgentIDs    []int64  `json:"at_agent_ids,omitempty"`
+	AtRobotIDs    []int64  `json:"at_robot_ids,omitempty"`
 	TargetAgentID int64    `json:"target_agent_id,omitempty"`
 	CommandName   string   `json:"command_name,omitempty"`
 }
@@ -243,6 +244,8 @@ func groupTriggerVerdict(a *groupAddressing, text string) triggerVerdict {
 		return triggerVerdict{Addressed: true, Reason: "at_agent"}
 	case a.TargetAgentID != 0:
 		return triggerVerdict{Addressed: true, Reason: "command_target"}
+	case len(a.AtRobotIDs) > 0:
+		return triggerVerdict{Addressed: true, Reason: "at_robot"}
 	case a.CommandName != "":
 		return triggerVerdict{Addressed: true, Reason: "command"}
 	default:
@@ -378,6 +381,11 @@ func extractGroupAddressing(payload map[string]any) *groupAddressing {
 				// id under "agentId" (plus a display "robotName" we tolerate but
 				// do not treat as an id).
 				out.AtAgentIDs = appendUniqueInt64(out.AtAgentIDs, firstInt64(part, "agentId", "agentid", "agent_id"))
+				// Live WS shape: the AT block names the addressed robot by its IM id
+				// under "robotid" (plus a display "name"). This is the ONLY addressing
+				// signal on the ALL_MESSAGE_FORWARD broadcast copies, which carry no
+				// top-level targetAgentId.
+				out.AtRobotIDs = appendUniqueInt64(out.AtRobotIDs, firstInt64(part, "robotid", "robotId", "robot_id"))
 			case "CMD":
 				found = true
 				out.CommandName = firstNonEmpty(out.CommandName, firstString(part, "commandname", "commandName"))
@@ -402,6 +410,14 @@ func extractGroupAddressing(payload map[string]any) *groupAddressing {
 				}
 			}
 		}
+	}
+	// Live WS shape: the MESSAGE_RECEIVE directed event marks the addressed
+	// robot's agent id at the top level ("targetAgentId"). The broadcast
+	// ALL_MESSAGE_FORWARD copies have none, so this is the directed event's
+	// authoritative addressing signal.
+	if id := firstInt64(payload, "targetAgentId", "targetAgentID", "targetagentid"); id != 0 {
+		out.TargetAgentID = id
+		found = true
 	}
 	if header := firstMap(message, "header"); header != nil {
 		if extra := firstMap(header, "extra"); extra != nil {
