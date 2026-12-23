@@ -3277,6 +3277,27 @@ func (q *Queries) SetChannelChatContextReplyTarget(ctx context.Context, arg SetC
 	return err
 }
 
+const setChannelInstallationRobotIdentity = `-- name: SetChannelInstallationRobotIdentity :exec
+UPDATE channel_installation
+SET config     = jsonb_set(config, '{robot}', $1::jsonb),
+    updated_at = now()
+WHERE id = $2
+`
+
+type SetChannelInstallationRobotIdentityParams struct {
+	Robot []byte      `json:"robot"`
+	ID    pgtype.UUID `json:"id"`
+}
+
+// Self-healing backfill: persist a robot identity learned out-of-band (a
+// re-probe after the identity parser was fixed) onto an installation whose
+// config lacked one. Idempotent; only touches the robot key. robot is the
+// adapter's robotIdentity JSON ({agent_id, user_ids}).
+func (q *Queries) SetChannelInstallationRobotIdentity(ctx context.Context, arg SetChannelInstallationRobotIdentityParams) error {
+	_, err := q.db.Exec(ctx, setChannelInstallationRobotIdentity, arg.Robot, arg.ID)
+	return err
+}
+
 const setChannelInstallationStatus = `-- name: SetChannelInstallationStatus :exec
 UPDATE channel_installation
 SET status = $2, updated_at = now()

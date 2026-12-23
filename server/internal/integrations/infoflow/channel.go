@@ -2,6 +2,7 @@ package infoflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"github.com/dolfly/infoflow"
 	"github.com/dolfly/infoflow/bot/events"
 	"github.com/dolfly/infoflow/bot/websocket"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
@@ -23,6 +25,14 @@ import (
 type ChannelDeps struct {
 	Box    *secretbox.Box
 	Logger *slog.Logger
+
+	// RobotIdentityBackfill, when non-nil, persists a freshly probed robot
+	// identity onto an installation whose stored config lacks one. This
+	// self-heals rows installed before the identity parser understood the live
+	// nested-detail envelope — their group gate would otherwise stay permissive
+	// and wake every bot in the group on any @-mention. Best-effort: a nil
+	// value disables the backfill, and a probe / write failure only logs.
+	RobotIdentityBackfill func(ctx context.Context, installationID pgtype.UUID, robotJSON []byte) error
 
 	// GroupHistorySize and GroupHistoryWindow tune the recent-context buffer an
 	// @-addressed group turn inlines into its run context. Zero selects the
@@ -86,6 +96,7 @@ func RegisterInfoFlow(reg *channel.Registry, deps ChannelDeps) {
 		if logger == nil {
 			logger = slog.Default()
 		}
+		backfillRobotIdentity(context.Background(), deps.RobotIdentityBackfill, cfg, creds, logger, probeRobotIdentity)
 		return &infoflowChannel{
 			appKey:  creds.AppKey,
 			creds:   creds,
@@ -95,6 +106,38 @@ func RegisterInfoFlow(reg *channel.Registry, deps ChannelDeps) {
 		}, nil
 	})
 }
+
+// backfillRobotIdentity self-heals an installation whose config was persisted
+// without a robot identity (the pre-fix parser never saw the live nested-detail
+// envelope). It probes the platform once and persists the result; every failure
+// mode is swallowed so a build never fails over an optional backfill. probe is
+// a seam for tests (the factory passes probeRobotIdentity).
+func backfillRobotIdentity(ctx context.Context, persist func(context.Context, pgtype.UUID, []byte) error, cfg channel.Config, creds credentials, logger *slog.Logger, probe func(context.Context, string, string, string) *robotIdentity) {
+	if persist == nil || !cfg.ID.Valid || probe == nil {
+		return
+	}
+	stored := robotIdentityFromConfig(cfg.Raw)
+	if stored.AgentID != 0 || len(stored.UserIDs) != 0 {
+		return // already known
+	}
+	probed := probe(ctx, creds.AppKey, creds.AppSecret, "")
+	if probed == nil {
+		return
+	}
+	raw, err := json.Marshal(probed)
+	if err != nil {
+		return
+	}
+	persistCtx, cancel := context.WithTimeout(ctx, robotIdentityPersistTimeout)
+	defer cancel()
+	if err := persist(persistCtx, cfg.ID, raw); err != nil {
+		logger.Warn("infoflow: robot identity backfill failed", "app_id", creds.AppKey, "error", err)
+	}
+}
+
+// robotIdentityPersistTimeout bounds the best-effort DB write that stores a
+// freshly probed identity back onto the installation row.
+const robotIdentityPersistTimeout = 5 * time.Second
 
 func (c *infoflowChannel) Type() channel.Type { return TypeInfoFlow }
 

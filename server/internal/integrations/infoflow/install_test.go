@@ -107,6 +107,35 @@ func TestParseRobotIdentity_UnwrapsDataEnvelope(t *testing.T) {
 	}
 }
 
+func TestParseRobotIdentity_UnwrapsNestedDataEnvelope(t *testing.T) {
+	// The live /imRobot/detail route nests the identity two `data` envelopes
+	// deep; the one-level parser never saw it, so the two production
+	// installations were persisted without a robot identity.
+	raw := `{"code":"ok","data":{"message":"success","data":{"agentId":56936,"name":"DO","userId":"u-56936"}}}`
+	got := parseRobotIdentity(json.RawMessage(raw))
+	if got == nil {
+		t.Fatal("parseRobotIdentity() = nil, want the nested identity")
+	}
+	if got.AgentID != 56936 {
+		t.Errorf("AgentID = %d, want 56936", got.AgentID)
+	}
+	if len(got.UserIDs) != 1 || got.UserIDs[0] != "u-56936" {
+		t.Errorf("UserIDs = %v, want [u-56936]", got.UserIDs)
+	}
+}
+
+func TestParseRobotIdentity_AgentOnlyNestedEnvelope(t *testing.T) {
+	// The second production robot (见著, agentId=43120) has no user id key.
+	raw := `{"code":"ok","data":{"data":{"agentId":43120,"robotName":"见著"}}}`
+	got := parseRobotIdentity(json.RawMessage(raw))
+	if got == nil || got.AgentID != 43120 {
+		t.Fatalf("parseRobotIdentity() = %+v, want agent 43120", got)
+	}
+	if len(got.UserIDs) != 0 {
+		t.Errorf("UserIDs = %v, want empty", got.UserIDs)
+	}
+}
+
 func TestProbeRobotIdentity_Success(t *testing.T) {
 	base := robotIdentityProbeBaseURL(t, http.StatusOK, `{"code":"ok","data":{"agentId":77,"userId":"bot-77"}}`)
 	got := probeRobotIdentity(context.Background(), "appkey", "secret", base)
@@ -115,6 +144,15 @@ func TestProbeRobotIdentity_Success(t *testing.T) {
 	}
 	if got.AgentID != 77 || len(got.UserIDs) != 1 || got.UserIDs[0] != "bot-77" {
 		t.Errorf("probeRobotIdentity() = %+v", got)
+	}
+}
+
+func TestProbeRobotIdentity_NestedEnvelope(t *testing.T) {
+	// The real route nests the identity two data envelopes deep.
+	base := robotIdentityProbeBaseURL(t, http.StatusOK, `{"code":"ok","data":{"message":"success","data":{"agentId":56936,"name":"DO"}}}`)
+	got := probeRobotIdentity(context.Background(), "appkey", "secret", base)
+	if got == nil || got.AgentID != 56936 {
+		t.Fatalf("probeRobotIdentity() = %+v, want agent 56936", got)
 	}
 }
 
