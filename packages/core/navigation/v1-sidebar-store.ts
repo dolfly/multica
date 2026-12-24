@@ -22,6 +22,22 @@ export const DEFAULT_V1_SECTION_ORDER: readonly V1SidebarSectionKey[] = [
   "issues",
 ];
 
+/**
+ * Whether agents and squads get their own sidebar section, together with
+ * everything that curates it: stars, "Add to sidebar", and adding an agent when
+ * a chat starts. Off while chats are found by title under Chat and people browse
+ * agents and squads in their directory (MUL-12133). Saved preferences are left
+ * as they are, so turning this back on restores each person's list.
+ */
+export const V1_SIDEBAR_AGENTS_ENABLED: boolean = false;
+
+/** The sections the sidebar offers, in the person's saved order. */
+export function availableV1Sections(
+  sectionOrder: readonly V1SidebarSectionKey[],
+): V1SidebarSectionKey[] {
+  return sectionOrder.filter((key) => key !== "agents" || V1_SIDEBAR_AGENTS_ENABLED);
+}
+
 export function isV1SidebarSectionKey(value: string): value is V1SidebarSectionKey {
   return value === "pinned" || value === "agents" || value === "projects" || value === "issues";
 }
@@ -92,6 +108,8 @@ export interface V1WorkspaceSidebarPrefs {
   inboxWorkingCompact: boolean;
   /** Scope of active issues shown in the Multica 1.0 Inbox Working shelf ("mine" | "workspace"). */
   inboxWorkingScope: V1InboxWorkingScope;
+  /** Whether the sidebar Inbox row displays the secondary Working count badge (default true). */
+  inboxWorkingShowInSidebar: boolean;
   /** Whether the top-level Docs utility link is shown beneath Inbox. */
   showDocs: boolean;
   /** Whether the top-level Automation utility link is shown beneath Inbox. */
@@ -116,6 +134,7 @@ export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
   inboxWorkingOthersCollapsed: false,
   inboxWorkingCompact: true,
   inboxWorkingScope: "mine",
+  inboxWorkingShowInSidebar: true,
   showDocs: true,
   showAutomation: true,
   hiddenSections: [],
@@ -218,6 +237,7 @@ export function normalizeV1SidebarPrefs(
     inboxWorkingOthersCollapsed: raw.inboxWorkingOthersCollapsed ?? false,
     inboxWorkingCompact: raw.inboxWorkingCompact ?? true,
     inboxWorkingScope: isV1InboxWorkingScope(raw.inboxWorkingScope) ? raw.inboxWorkingScope : "mine",
+    inboxWorkingShowInSidebar: raw.inboxWorkingShowInSidebar ?? true,
     showDocs: raw.showDocs ?? true,
     showAutomation: raw.showAutomation ?? true,
     hiddenSections: dedupeStrings((raw.hiddenSections ?? []).filter(isV1SidebarSectionKey)),
@@ -244,6 +264,7 @@ export function v1SidebarPrefsFromDoc(doc: Record<string, unknown>): V1Workspace
     inboxWorkingOthersCollapsed: parsed.inboxWorkingOthersCollapsed,
     inboxWorkingCompact: parsed.inboxWorkingCompact,
     inboxWorkingScope: parsed.inboxWorkingScope,
+    inboxWorkingShowInSidebar: parsed.inboxWorkingShowInSidebar,
     showDocs: parsed.showDocs,
     showAutomation: parsed.showAutomation,
     hiddenSections: parsed.hiddenSections?.filter(isV1SidebarSectionKey),
@@ -271,6 +292,7 @@ export function v1SidebarPrefsToDoc(prefs: V1WorkspaceSidebarPrefs): IssueViewPr
     inboxWorkingOthersCollapsed: prefs.inboxWorkingOthersCollapsed,
     inboxWorkingCompact: prefs.inboxWorkingCompact,
     inboxWorkingScope: prefs.inboxWorkingScope,
+    inboxWorkingShowInSidebar: prefs.inboxWorkingShowInSidebar,
     showDocs: prefs.showDocs,
     showAutomation: prefs.showAutomation,
     hiddenSections: prefs.hiddenSections,
@@ -424,6 +446,13 @@ export function computeSetInboxWorkingScope(
   return { ...prev, inboxWorkingScope: scope };
 }
 
+export function computeSetInboxWorkingShowInSidebar(
+  prev: V1WorkspaceSidebarPrefs,
+  showInSidebar: boolean,
+): V1WorkspaceSidebarPrefs {
+  return { ...prev, inboxWorkingShowInSidebar: showInSidebar };
+}
+
 export function computeSetTopItemVisible(
   prev: V1WorkspaceSidebarPrefs,
   item: V1TopGlobalItemKey,
@@ -456,9 +485,15 @@ export function computeReorderSections(
   prev: V1WorkspaceSidebarPrefs,
   orderedSections: readonly V1SidebarSectionKey[],
 ): V1WorkspaceSidebarPrefs {
+  // A section the caller does not list (one the sidebar is not offering) keeps
+  // its slot; the listed ones fill the others in their new order.
+  const listed = new Set(orderedSections);
+  const next = [...listed];
   return {
     ...prev,
-    sectionOrder: normalizeSectionOrder(orderedSections),
+    sectionOrder: normalizeSectionOrder(
+      prev.sectionOrder.map((key) => (listed.has(key) ? next.shift()! : key)),
+    ),
   };
 }
 
@@ -777,7 +812,7 @@ const V1_CLOSED_PROJECT_STATUSES: ReadonlySet<string> = new Set(["completed", "c
  * surfaces always agree on membership.
  */
 export function isV1ProjectInSidebar(
-  project: Pick<Project, "id" | "creator_id" | "lead_type" | "lead_id" | "archived_at"> & {
+  project: Pick<Project, "id" | "creator_id" | "lead_type" | "lead_id" | "archived_at" | "chat_session_owner_id"> & {
     status?: Project["status"] | null;
   },
   prefs: V1WorkspaceSidebarPrefs,
@@ -795,6 +830,8 @@ export function isV1ProjectInSidebar(
   if (!userId) return false;
   return (
     project.creator_id === userId ||
+    // The server only names the viewer's own project chat.
+    project.chat_session_owner_id === userId ||
     (project.lead_type === "member" && project.lead_id === userId)
   );
 }

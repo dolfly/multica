@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ProjectReplyMark } from "../../projects/components/project-chat-activity";
+import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   DndContext,
@@ -49,9 +50,7 @@ import {
 } from "./sidebar-settings";
 import {
   ISSUE_ROW_LINK_CLASS,
-  IssueAgentBadge,
-  IssueUnreadDot,
-  IssueWaitingBadge,
+  IssueRowSignals,
   PrivateProjectLock,
   SIDEBAR_SHIMMER_CLASS,
   SidebarIssueStatus,
@@ -80,7 +79,7 @@ export function usePanelPins(
   currentIssueId: string | null,
 ) {
   const p = useWorkspacePaths();
-  const { data: allPins = EMPTY_PINS } = useQuery({
+  const { data: allPins = EMPTY_PINS, isLoading } = useQuery({
     ...pinListOptions(wsId ?? "", userId ?? ""),
     enabled: !!wsId && !!userId,
   });
@@ -97,12 +96,10 @@ export function usePanelPins(
   const [localPinnedWsId, setLocalPinnedWsId] = useState<string | null>(wsId ?? null);
   const [expandedWsId, setExpandedWsId] = useState<string | null>(null);
   const isDraggingRef = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isDraggingRef.current) setLocalPinned(pinnedItems);
-  }, [pinnedItems]);
-  useEffect(() => {
     setLocalPinnedWsId(wsId ?? null);
-  }, [wsId]);
+  }, [pinnedItems, wsId]);
 
   const visible = localPinnedWsId === (wsId ?? null) ? localPinned : EMPTY_PINS;
   const expanded = expandedWsId === (wsId ?? null);
@@ -117,6 +114,7 @@ export function usePanelPins(
   const isActivePinnedRoute = !pinnedCollapsed && displayed.some(isPinActive);
 
   return {
+    isLoading,
     visible,
     displayed,
     expanded,
@@ -328,7 +326,7 @@ function SortablePinItem({
         data-issue-id={issue?.id}
         draggable={false}
         aria-current={active ? "page" : undefined}
-        className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5")}
+        className={cn(ISSUE_ROW_LINK_CLASS, "gap-2")}
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           <ShimmerText
@@ -407,9 +405,8 @@ function PinRow({
   const p = useWorkspacePaths();
   const isIssue = pin.item_type === "issue";
   const agents = useIssueAgentState(wsId, isIssue ? pin.item_id : "");
-  const waitingWakeup = useIssueWaitingWakeup(wsId, isIssue && !agents ? pin.item_id : "");
   const unread = useIssueUnread(wsId, isIssue ? pin.item_id : "");
-  const inFlight = Boolean(agents || waitingWakeup);
+  const waitingWakeup = useIssueWaitingWakeup(wsId, isIssue && !agents ? pin.item_id : "");
   const statusCatalog = useIssueStatuses(wsId);
   const statusLabel = useStatusLabel(wsId);
   const issueQuery = useQuery({ ...issueDetailOptions(wsId, pin.item_id), enabled: isIssue });
@@ -448,14 +445,10 @@ function PinRow({
         label={issue.title}
         active={active}
         running={!!agents?.running}
-        unread={!inFlight && !!unread}
+        unread={!!unread}
         trailing={
-          agents ? (
-            <IssueAgentBadge agents={agents} />
-          ) : waitingWakeup ? (
-            <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
-          ) : (
-            unread && <IssueUnreadDot unread={unread} />
+          (agents || waitingWakeup || unread) && (
+            <IssueRowSignals wsId={wsId} agents={agents} waitingWakeup={waitingWakeup} unread={unread} />
           )
         }
         issue={issue}
@@ -482,7 +475,7 @@ function PinRow({
       label={project.title}
       active={active}
       v1={v1}
-      labelSuffix={project.visibility === "private" && <PrivateProjectLock />}
+      labelSuffix={<>{project.visibility === "private" && <PrivateProjectLock />}<ProjectReplyMark projectId={project.id} /></>}
       trailing={
         project.archived_at ? (
           <Archive
@@ -513,7 +506,7 @@ function PinRow({
 
 function PinSkeleton({ v1 = false }: { v1?: boolean }) {
   return (
-    <li className={cn("flex items-center", v1 ? "h-7 gap-2 px-2" : "h-8 gap-2.5 px-3")}>
+    <li className={cn(PANEL_ROW_CLASS, v1 && "min-h-7 py-0 pl-2")}>
       <div className={cn("shrink-0 rounded-sm bg-muted", v1 ? "size-4" : "size-3.5")} />
       <div className="h-3 w-24 rounded-xs bg-muted" />
     </li>
