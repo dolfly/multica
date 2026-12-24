@@ -31,6 +31,7 @@ import {
   PROJECT_PRIORITY_ORDER,
 } from "@multica/core/projects/config";
 import { splitGithubUrlRef } from "@multica/core/github";
+import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
@@ -201,7 +202,6 @@ export function CreateProjectModal({
   const [priority, setPriority] = useState<ProjectPriority>(draft.priority);
   const [leadType, setLeadType] = useState<"member" | "agent" | undefined>(draft.leadType);
   const [leadId, setLeadId] = useState<string | undefined>(draft.leadId);
-  const workbenchAgents = useWorkbenchLeadAgents(wsId);
   const [leadAgentId, setLeadAgentId] = useState<string | null>(() => {
     if (typeof data?.leadAgentId === "string" && data.leadAgentId) {
       return data.leadAgentId;
@@ -209,9 +209,7 @@ export function CreateProjectModal({
     if (draft.leadAgentId) {
       return draft.leadAgentId;
     }
-    return workbenchEnabled && workbenchAgents.length === 1
-      ? workbenchAgents[0]!.agent.id
-      : null;
+    return null;
   });
   const updateLeadAgentId = (next: string | null) => {
     setLeadAgentId(next);
@@ -229,6 +227,19 @@ export function CreateProjectModal({
   const [dueDate, setDueDate] = useState<string>(draft.dueDate ?? "");
   const [visibility, setVisibility] = useState<ProjectVisibility>(draft.visibility ?? "workspace");
   const [memberIds, setMemberIds] = useState<string[]>(draft.memberIds ?? []);
+  const currentUserId = useAuthStore((state) => state.user?.id);
+  // Everyone the server puts in a new private project: its creator, a lead who
+  // is a person, and the members picked here.
+  const privateTo = useMemo(
+    () =>
+      visibility === "private"
+        ? [currentUserId, leadType === "member" ? leadId : undefined, ...memberIds].filter(
+            (id): id is string => !!id,
+          )
+        : null,
+    [visibility, currentUserId, leadType, leadId, memberIds],
+  );
+  const { options: workbenchAgents, onlyOutsideProject } = useWorkbenchLeadAgents(wsId, privateTo);
   // Optional properties stay in the ⋯ menu until selected or opened.
   const [startDatePickerOpen, setStartDatePickerOpen] = useState(false);
   const [dueDatePickerOpen, setDueDatePickerOpen] = useState(false);
@@ -419,15 +430,6 @@ export function CreateProjectModal({
     [workbenchAgents, leadAgentId],
   );
 
-  // Only auto-select when there is a single candidate; with multiple agents,
-  // let the user pick intentionally instead of silently picking the first one.
-  useEffect(() => {
-    if (!workbenchEnabled) return;
-    if (workbenchAgents.length === 1 && !selectedLeadOption) {
-      setLeadAgentId(workbenchAgents[0]!.agent.id);
-    }
-  }, [workbenchEnabled, workbenchAgents, selectedLeadOption]);
-
   const createProject = useCreateProject();
   const paidFeatureError = usePaidFeatureErrorMessage();
 
@@ -572,12 +574,12 @@ export function CreateProjectModal({
   const sourcePopoverBody = (
     <>
       {desktop && (
-        <div className="grid grid-cols-2 gap-1 rounded-md bg-muted/60 p-0.5">
+        <div className="grid grid-cols-2 gap-0.5 rounded-lg bg-muted/60 p-0.5">
           <button
             type="button"
             onClick={() => handleSourceModeChange("repos")}
             className={cn(
-              "rounded-xs px-2 py-1 text-caption transition-colors",
+              "rounded-md px-2 py-1 text-caption transition-colors",
               sourceMode === "repos"
                 ? "bg-background shadow-surface font-medium"
                 : "text-muted-foreground hover:text-foreground",
@@ -589,7 +591,7 @@ export function CreateProjectModal({
             type="button"
             onClick={() => handleSourceModeChange("local")}
             className={cn(
-              "rounded-xs px-2 py-1 text-caption transition-colors",
+              "rounded-md px-2 py-1 text-caption transition-colors",
               sourceMode === "local"
                 ? "bg-background shadow-surface font-medium"
                 : "text-muted-foreground hover:text-foreground",
@@ -928,7 +930,7 @@ export function CreateProjectModal({
           </DialogTitle>
 
           {/* Clean Header — no star/sparkles icon */}
-          <div className="flex items-center justify-between border-b border-border/70 px-5 py-3.5 shrink-0">
+          <div className="flex items-center justify-between border-b border-border/70 px-5 py-3 shrink-0">
             <span className="text-body font-semibold text-foreground">
               {t(($) => $.create_project.title)}
             </span>
@@ -946,7 +948,7 @@ export function CreateProjectModal({
           <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-5">
             {/* Project Identity */}
             <div className="space-y-2.5">
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2">
                 <Popover open={iconPickerOpen} onOpenChange={setIconPickerOpen}>
                   <TooltipHint label={t(($) => $.create_project.icon_tooltip)}>
                     <PopoverTrigger
@@ -1012,8 +1014,12 @@ export function CreateProjectModal({
               </div>
 
               {workbenchAgents.length === 0 ? (
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-border px-3 py-2.5 text-caption text-muted-foreground">
-                  <span>{t(($) => $.create_project.no_agents_available)}</span>
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-border p-3 text-caption text-muted-foreground">
+                  <span>
+                    {onlyOutsideProject
+                      ? t(($) => $.create_project.no_agents_in_project)
+                      : t(($) => $.create_project.no_agents_available)}
+                  </span>
                   <Button
                     type="button"
                     variant="outline"
@@ -1049,12 +1055,12 @@ export function CreateProjectModal({
                           data-testid="create-project-lead-agent-row"
                           aria-expanded={leadAgentPopoverOpen}
                           className={cn(
-                            "flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-surface/50 px-3 py-2.5 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer",
+                            "flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-surface/50 p-3 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer",
                             leadAgentPopoverOpen && "border-foreground/25 bg-surface-hover",
                           )}
                         >
                           {selectedLeadOption ? (
-                            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
                               <ActorAvatar
                                 actorType="agent"
                                 actorId={selectedLeadOption.agent.id}
