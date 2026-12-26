@@ -171,6 +171,10 @@ func (h *Handler) proxyCloudSubscription(w http.ResponseWriter, r *http.Request,
 // writes the failure itself and returns nil when Cloud could not answer.
 func (h *Handler) callCloudSubscription(w http.ResponseWriter, r *http.Request, method, path, userID string, body []byte, headers http.Header) *cloudclient.Response {
 	if h.CloudClient == nil || !h.CloudClient.Enabled() {
+		if h.selfHostedSubscriptionsActive() {
+			writeSelfHostedNotApplicable(w)
+			return nil
+		}
 		writeFeatureDisabled(w, "cloud_runtime_not_configured", "Multica Cloud is not configured")
 		return nil
 	}
@@ -223,6 +227,10 @@ func requireCloudSubscriptionIdempotencyKey(w http.ResponseWriter, r *http.Reque
 // available while Stripe is degraded. A cloud that predates the endpoint
 // answers 404 and the client treats the page as unavailable — never as Free.
 func (h *Handler) GetCloudWorkspaceSubscriptionSummary(w http.ResponseWriter, r *http.Request) {
+	if h.selfHostedSubscriptionsActive() {
+		h.GetSelfHostedWorkspaceSubscriptionSummary(w, r)
+		return
+	}
 	workspaceID, userID, ok := h.requireCloudSubscriptionWorkspace(w, r)
 	if !ok {
 		return

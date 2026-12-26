@@ -50,6 +50,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/publicmcp"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
+	"github.com/multica-ai/multica/server/internal/selfhostbilling"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/themestore"
@@ -555,6 +556,30 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// the same base URL so Billing cannot be readable while invitation writes
 	// silently skip Cloud's authoritative seat policy.
 	h.SeatCapacity = seatCapacityExecutor(signupConfig.CloudURL, signupConfig.CloudServiceToken)
+	// Self-hosted license backend (DO-755): active only without a Cloud URL and
+	// with billing_workspace_subscriptions enabled. The flag is a deployment-level
+	// toggle here (FF_BILLING_WORKSPACE_SUBSCRIPTIONS), not a per-workspace
+	// rollout, because the backend is a deployment capability. When off, both
+	// providers stay nil and the historical self-hosted (unlimited) behavior is
+	// preserved exactly.
+	if signupConfig.CloudURL == "" && opts.FeatureFlags.IsEnabled(context.Background(), featureflags.BillingWorkspaceSubscriptions, false) {
+		local := selfhostbilling.New(queries)
+		h.SelfHostedSubscriptions = local
+		h.Entitlements = local
+		h.Features = local
+		h.SeatCapacity = local
+		storageQuota := service.StorageQuota{
+			Sums:         queries,
+			Entitlements: local,
+			Overages:     service.EntitlementOverages{Queries: queries},
+		}
+		if opts.BusinessMetrics != nil {
+			storageQuota.Metrics = opts.BusinessMetrics
+		}
+		engine.SetMediaStoredHook(func(ctx context.Context, workspaceID pgtype.UUID) {
+			storageQuota.RecordStored(ctx, workspaceID, service.StorageSourceChannel)
+		})
+	}
 	capacityLocker := seatcapacity.NewWorkspaceLocker(pool)
 	h.SeatCapacityLocker = capacityLocker
 	if seatcapacity.CanRunWorker(h.SeatCapacity) {
@@ -2588,6 +2613,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequireWorkspaceRole(queries, "owner", "admin"))
+				// Self-hosted license backend (DO-755): admin-managed plan + seats.
+				// Served only when no Cloud is configured; 404 otherwise.
+				r.Put("/license", h.SetSelfHostedWorkspaceSubscription)
 				r.Post("/checkout-sessions", h.CreateCloudWorkspaceSubscriptionCheckout)
 				r.Post("/seats/purchase-preview", h.PreviewCloudWorkspaceSubscriptionSeatPurchase)
 				r.Post("/seats/purchases", h.PurchaseCloudWorkspaceSubscriptionSeats)

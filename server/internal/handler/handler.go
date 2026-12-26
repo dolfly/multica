@@ -48,6 +48,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
+	"github.com/multica-ai/multica/server/internal/selfhostbilling"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/themestore"
@@ -259,17 +260,23 @@ type Handler struct {
 	Features entitlement.FeatureProvider
 	// SeatCapacity executes Cloud's pre-purchased human-seat protocol. Nil or
 	// disabled preserves self-hosted behavior.
-	SeatCapacity          seatcapacity.Executor
-	SeatCapacityLocker    seatcapacity.WorkspaceLocker
-	SeatCapacityWorker    *seatcapacity.Worker
-	EmailService          *service.EmailService
-	Restarts              *RestartStore
-	UpdateStore           UpdateStore
-	ModelListStore        ModelListStore
-	LocalSkillListStore   LocalSkillListStore
-	LocalSkillImportStore LocalSkillImportStore
-	GithubStarRelayStore  GithubStarRelayStore
-	FeatureFlags          *featureflag.Service
+	SeatCapacity       seatcapacity.Executor
+	SeatCapacityLocker seatcapacity.WorkspaceLocker
+	SeatCapacityWorker *seatcapacity.Worker
+	// SelfHostedSubscriptions is the self-hosted license backend (DO-755). It
+	// implements the local entitlement provider and seat-capacity executor and
+	// owns the admin-managed plan/seat store. Nil when Cloud is configured or
+	// the billing_workspace_subscriptions flag is off, which keeps the
+	// historical self-hosted (unlimited) behavior.
+	SelfHostedSubscriptions *selfhostbilling.Service
+	EmailService            *service.EmailService
+	Restarts                *RestartStore
+	UpdateStore             UpdateStore
+	ModelListStore          ModelListStore
+	LocalSkillListStore     LocalSkillListStore
+	LocalSkillImportStore   LocalSkillImportStore
+	GithubStarRelayStore    GithubStarRelayStore
+	FeatureFlags            *featureflag.Service
 	// Collab is the live co-editing service for docs. Nil turns live editing
 	// off: docs save through the REST autosave path.
 	Collab *collab.Client

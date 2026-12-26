@@ -2863,3 +2863,15 @@ type WorkspaceShareLink struct {
 	IsActive    bool               `json:"is_active"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
+
+type WorkspaceSubscription struct {
+	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
+	Plan                string             `json:"plan"`
+	PurchasedSeats      int32              `json:"purchased_seats"`
+	SubscriptionVersion int32              `json:"subscription_version"`
+	TrialStartedAt      pgtype.Timestamptz `json:"trial_started_at"`
+	TrialEndsAt         pgtype.Timestamptz `json:"trial_ends_at"`
+	CancelAtPeriodEnd   bool               `json:"cancel_at_period_end"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+}

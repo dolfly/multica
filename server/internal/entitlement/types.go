@@ -88,6 +88,9 @@ const (
 	// same way, leaving autopilot_runs and the features untouched.
 	ReasonGateMissing Reason = "gate_missing"
 	ReasonGateInvalid Reason = "gate_invalid"
+	// ReasonLocal marks decisions derived from the self-hosted license
+	// backend's local subscription facts rather than a Cloud policy.
+	ReasonLocal Reason = "local_license"
 )
 
 // Gate is the effective instruction for one generic enforcement point. Limits

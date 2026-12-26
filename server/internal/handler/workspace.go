@@ -1773,6 +1773,10 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 			run:  func() error { return qtx.DeleteWorkspaceEntitlementFeatureAttempts(ctx, wsID) },
 		},
 		{
+			name: "delete workspace subscription",
+			run:  func() error { return qtx.DeleteWorkspaceSubscription(ctx, wsID) },
+		},
+		{
 			name: "delete dashboard range views",
 			run:  func() error { return qtx.DeleteWorkspaceDashboardRangeViews(ctx, wsID) },
 		},
