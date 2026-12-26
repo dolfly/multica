@@ -17,6 +17,7 @@ import {
   clearLoggedInCookie,
 } from "@/features/auth/auth-cookie";
 import { detectWebOS } from "@/platform/client-os";
+import { captureInitialAppEntry } from "@/platform/desktop-handoff";
 import { useUserLocaleSyncEnabled } from "@/platform/user-locale-sync";
 import { MotionProvider } from "@multica/views/common/motion-provider";
 
@@ -92,6 +93,7 @@ export function WebProviders({
   // React's development build never clears its render measures; see
   // installUserTimingCap.
   useEffect(() => {
+    captureInitialAppEntry();
     if (process.env.NODE_ENV === "development") installUserTimingCap();
   }, []);
   return (
