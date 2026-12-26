@@ -119,6 +119,7 @@ deleted_squad_member AS (
 deleted_task_token AS (DELETE FROM task_token WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_webhook_delivery AS (DELETE FROM webhook_delivery WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_workspace_invitation AS (DELETE FROM workspace_invitation WHERE workspace_id IN (SELECT id FROM doomed)),
+deleted_workspace_subscription AS (DELETE FROM workspace_subscription WHERE workspace_id IN (SELECT id FROM doomed)),
 detached_feedback AS (
     UPDATE feedback SET workspace_id = NULL WHERE workspace_id IN (SELECT id FROM doomed)
 )

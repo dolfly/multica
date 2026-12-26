@@ -37,7 +37,7 @@ executor 从本地订阅事实推导额度执行。付款走线下 / 授权文�
 
 ### 3.1 数据模型（B1）
 
-新增 `workspace_subscription` 表（迁移 `server/migrations/1000_workspace_subscription.up.sql`）：
+新增 `workspace_subscription` 表（fork 自有迁移 `server/migrations/900002_workspace_subscription.up.sql`，900000+ 保留区间）：
 
 | 列 | 类型 | 说明 |
 |---|---|---|

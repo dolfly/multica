@@ -1,5 +1,9 @@
 -- Self-hosted workspace subscription (local license backend, DO-755).
 --
+-- Migration numbering: fork-owned migrations live in the reserved 900000+
+-- range (AGENTS.md, DO-499) so they cannot collide with the shared upstream
+-- integer sequence; this is 900002.
+--
 -- Multica Cloud stores subscription facts in its product database and serves
 -- them through the private policy / capacity endpoints. A self-hosted
 -- deployment has no Cloud, so the admin-managed plan + purchased seats for a
