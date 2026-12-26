@@ -143,26 +143,38 @@ func TestSelfHostedSetLicenseLifecycle(t *testing.T) {
 		return w
 	}
 
-	w := put("owner", map[string]any{"plan": "pro", "seats": 3})
+	// Probe the workspace's real headcount first: the shared fixture's
+	// membership depends on which other tests already ran in the shard.
+	w := put("owner", map[string]any{"plan": "pro", "seats": 100})
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT probe status = %d, body = %s", w.Code, w.Body.String())
+	}
+	probe := decodeSummary(t, w)
+	if probe.SeatCapacity == nil || probe.SeatCapacity.Used < 1 {
+		t.Fatalf("probe seatCapacity = %+v, want at least the fixture owner", probe.SeatCapacity)
+	}
+	used := probe.SeatCapacity.Used
+
+	w = put("owner", map[string]any{"plan": "pro", "seats": used + 2})
 	if w.Code != http.StatusOK {
 		t.Fatalf("PUT pro status = %d, body = %s", w.Code, w.Body.String())
 	}
 	summary := decodeSummary(t, w)
 	if summary.Entitlement.Plan != "pro" || summary.Entitlement.Status != "active" ||
-		summary.Entitlement.Seats != 3 || summary.Entitlement.Version != 1 {
-		t.Fatalf("entitlement after PUT = %+v, want pro/active seats=3 version=1", summary.Entitlement)
+		summary.Entitlement.Seats != int32(used+2) || summary.Entitlement.Version != 2 {
+		t.Fatalf("entitlement after PUT = %+v, want pro/active seats=%d version=2", summary.Entitlement, used+2)
 	}
-	if summary.SeatCapacity == nil || summary.SeatCapacity.Purchased != 3 ||
-		summary.SeatCapacity.Used != 1 || summary.SeatCapacity.Available != 2 || summary.SeatCapacity.Overcommitted {
-		t.Fatalf("seatCapacity = %+v, want purchased=3 used=1 available=2", summary.SeatCapacity)
+	if summary.SeatCapacity == nil || summary.SeatCapacity.Purchased != used+2 ||
+		summary.SeatCapacity.Used != used || summary.SeatCapacity.Available != 2 || summary.SeatCapacity.Overcommitted {
+		t.Fatalf("seatCapacity = %+v, want purchased=%d used=%d available=2", summary.SeatCapacity, used+2, used)
 	}
 
 	// The read endpoint serves the recorded plan to a plain member.
 	getReq := withCloudSubscriptionWorkspace(newRequest(http.MethodGet, "/api/cloud-subscriptions/summary", nil), "member")
 	getW := httptest.NewRecorder()
 	testHandler.GetSelfHostedWorkspaceSubscriptionSummary(getW, getReq)
-	if got := decodeSummary(t, getW); got.Entitlement.Plan != "pro" || got.Entitlement.Seats != 3 {
-		t.Fatalf("GET after PUT = %+v, want pro seats=3", got.Entitlement)
+	if got := decodeSummary(t, getW); got.Entitlement.Plan != "pro" || got.Entitlement.Seats != int32(used+2) {
+		t.Fatalf("GET after PUT = %+v, want pro seats=%d", got.Entitlement, used+2)
 	}
 
 	// Downgrade to free: seats normalize to zero, version keeps bumping.
@@ -172,8 +184,8 @@ func TestSelfHostedSetLicenseLifecycle(t *testing.T) {
 	}
 	summary = decodeSummary(t, w)
 	if summary.Entitlement.Plan != "free" || summary.Entitlement.Status != "inactive" ||
-		summary.Entitlement.Seats != 0 || summary.Entitlement.Version != 2 {
-		t.Fatalf("entitlement after downgrade = %+v, want free/inactive seats=0 version=2", summary.Entitlement)
+		summary.Entitlement.Seats != 0 || summary.Entitlement.Version != 3 {
+		t.Fatalf("entitlement after downgrade = %+v, want free/inactive seats=0 version=3", summary.Entitlement)
 	}
 	if summary.SeatCapacity != nil {
 		t.Fatalf("free plan must drop seat capacity, got %+v", summary.SeatCapacity)
@@ -317,10 +329,27 @@ func TestSelfHostedSeatCapacityAgainstRealCounts(t *testing.T) {
 		t.Fatalf("free plan reservation = %+v, %v; want unmanaged allowed", dec, err)
 	}
 
-	// The shared fixture workspace already holds one human member, so a
-	// single purchased seat is full.
-	if _, err := local.SetPlan(ctx, wsUUID, selfhostbilling.SetPlanParams{Plan: selfhostbilling.PlanPro, Seats: 1}); err != nil {
-		t.Fatalf("SetPlan pro seats=1: %v", err)
+	// Measure the workspace's real headcount instead of assuming one: the
+	// shared fixture's membership depends on which other tests already ran
+	// in the shard.
+	if _, err := local.SetPlan(ctx, wsUUID, selfhostbilling.SetPlanParams{Plan: selfhostbilling.PlanPro, Seats: 100}); err != nil {
+		t.Fatalf("SetPlan pro seats=100: %v", err)
+	}
+	probe, err := local.Summary(ctx, wsUUID)
+	if err != nil {
+		t.Fatalf("probe summary: %v", err)
+	}
+	if probe.SeatCapacity == nil {
+		t.Fatal("pro plan must report seat capacity")
+	}
+	used := probe.SeatCapacity.Used
+	if used < 1 {
+		t.Fatalf("fixture workspace has no active human members (used=%d)", used)
+	}
+
+	// Exactly as many purchased seats as active members is full.
+	if _, err := local.SetPlan(ctx, wsUUID, selfhostbilling.SetPlanParams{Plan: selfhostbilling.PlanPro, Seats: int32(used)}); err != nil {
+		t.Fatalf("SetPlan pro seats=%d: %v", used, err)
 	}
 	dec, err = local.ReserveInvitation(ctx, wsUUID, uuid.New(), time.Now().Add(time.Hour))
 	if err != nil {
@@ -329,12 +358,12 @@ func TestSelfHostedSeatCapacityAgainstRealCounts(t *testing.T) {
 	if !dec.Managed || dec.Allowed || dec.Reason != "capacity_full" {
 		t.Fatalf("full workspace reservation = %+v, want managed capacity_full", dec)
 	}
-	if dec.Capacity == nil || dec.Capacity.PurchasedSeats != 1 || dec.Capacity.UsedSeats != 1 {
-		t.Fatalf("capacity = %+v, want purchased=1 used=1", dec.Capacity)
+	if dec.Capacity == nil || dec.Capacity.PurchasedSeats != used || dec.Capacity.UsedSeats != used {
+		t.Fatalf("capacity = %+v, want purchased=%d used=%d", dec.Capacity, used, used)
 	}
 
-	if _, err := local.SetPlan(ctx, wsUUID, selfhostbilling.SetPlanParams{Plan: selfhostbilling.PlanPro, Seats: 2}); err != nil {
-		t.Fatalf("SetPlan pro seats=2: %v", err)
+	if _, err := local.SetPlan(ctx, wsUUID, selfhostbilling.SetPlanParams{Plan: selfhostbilling.PlanPro, Seats: int32(used + 1)}); err != nil {
+		t.Fatalf("SetPlan pro seats=%d: %v", used+1, err)
 	}
 	dec, err = local.ReserveInvitation(ctx, wsUUID, uuid.New(), time.Now().Add(time.Hour))
 	if err != nil || !dec.Managed || !dec.Allowed {
