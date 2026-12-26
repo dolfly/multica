@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	composiointeg "github.com/multica-ai/multica/server/internal/integrations/composio"
+	openconnectorinteg "github.com/multica-ai/multica/server/internal/integrations/openconnector"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/util"
 	sdk "github.com/multica-ai/multica/server/pkg/composio"
@@ -96,6 +97,9 @@ type Config struct {
 	// the agent's legacy allowlist. Without it, such approvals fail.
 	TxStarter TxStarter
 	Composio  *composiointeg.Service
+	// OpenConnector is the optional self-hosted connector channel
+	// (DO-753). Nil disables it; the gateway falls back to Composio.
+	OpenConnector *openconnectorinteg.Service
 	// TokenSecret signs gateway tokens. Derive it with DeriveTokenSecret.
 	TokenSecret []byte
 	// PublicBaseURL is the API's public origin, e.g. "https://api.multica.ai".
@@ -121,18 +125,19 @@ type Config struct {
 
 // Service is the connected-apps runtime: overlay, gateway, and confirmations.
 type Service struct {
-	q          *db.Queries
-	tx         TxStarter
-	composio   *composiointeg.Service
-	secret     []byte
-	gatewayURL string
-	bus        *events.Bus
-	now        func() time.Time
-	resumer    Resumer
-	perMinute  int
-	quota      CallQuota
-	remote     *remoteSupport
-	lark       *larkSupport
+	q             *db.Queries
+	tx            TxStarter
+	composio      *composiointeg.Service
+	openconnector *openconnectorinteg.Service
+	secret        []byte
+	gatewayURL    string
+	bus           *events.Bus
+	now           func() time.Time
+	resumer       Resumer
+	perMinute     int
+	quota         CallQuota
+	remote        *remoteSupport
+	lark          *larkSupport
 }
 
 // New returns a Service, or an error when a required dependency is missing.
@@ -156,17 +161,18 @@ func New(cfg Config) (*Service, error) {
 		perMinute = DefaultCallsPerMinute
 	}
 	return &Service{
-		q:          cfg.Queries,
-		tx:         cfg.TxStarter,
-		composio:   cfg.Composio,
-		secret:     cfg.TokenSecret,
-		gatewayURL: base + GatewayPath,
-		bus:        cfg.Bus,
-		now:        now,
-		perMinute:  perMinute,
-		quota:      cfg.CallQuota,
-		remote:     newRemoteSupport(cfg, base),
-		lark:       newLarkSupport(cfg, base),
+		q:             cfg.Queries,
+		tx:            cfg.TxStarter,
+		composio:      cfg.Composio,
+		openconnector: cfg.OpenConnector,
+		secret:        cfg.TokenSecret,
+		gatewayURL:    base + GatewayPath,
+		bus:           cfg.Bus,
+		now:           now,
+		perMinute:     perMinute,
+		quota:         cfg.CallQuota,
+		remote:        newRemoteSupport(cfg, base),
+		lark:          newLarkSupport(cfg, base),
 	}, nil
 }
 
@@ -608,6 +614,9 @@ type account struct {
 	remote bool
 	// cli marks a native CLI app account (e.g. lark_app_connection).
 	cli bool
+	// openconnector marks a self-hosted OpenConnector account; connectedAccountID
+	// is then the OpenConnector connection id and there is no local DB row.
+	openconnector bool
 }
 
 // resolveAccount finds the account an app acts as for a run: the workspace's
@@ -619,6 +628,13 @@ func (s *Service) resolveAccount(ctx context.Context, workspaceID, triggeredBy p
 	if s.IsCLIApp(slug) {
 		acct, _, err := s.resolveLarkAccount(ctx, workspaceID, triggeredBy, scope)
 		return acct, err
+	}
+	if s.openconnector != nil && s.openconnector.IsProvider(ctx, slug) {
+		conn, err := s.openconnector.ResolveAccount(ctx, NormalizeSlug(slug))
+		if err != nil {
+			return account{}, ErrAccountMissing
+		}
+		return account{scope: ScopeTeam, connectedAccountID: conn.ID, openconnector: true}, nil
 	}
 	if scope == ScopeTeam {
 		team, err := s.activeTeamAccounts(ctx, workspaceID)
@@ -670,6 +686,11 @@ func (s *Service) touch(ctx context.Context, workspaceID pgtype.UUID, acct accou
 	}
 	if acct.cli {
 		_ = s.q.TouchLarkAppConnection(ctx, acct.connectionID)
+		return
+	}
+	if acct.openconnector {
+		// OpenConnector tracks its own last-used metadata; there is no local
+		// mirror row to touch in this first cut.
 		return
 	}
 	if acct.scope == ScopeTeam {

@@ -39,6 +39,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
 	"github.com/multica-ai/multica/server/internal/integrations/infoflow"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
+	openconnectorinteg "github.com/multica-ai/multica/server/internal/integrations/openconnector"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
 	"github.com/multica-ai/multica/server/internal/integrations/wecom"
@@ -59,6 +60,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/llm"
+	openconnectorsdk "github.com/multica-ai/multica/server/pkg/openconnector"
 	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
@@ -1503,6 +1505,52 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		slog.Info("infoflow integration disabled (MULTICA_INFOFLOW_SECRET_KEY not set)")
 	}
 
+	// OpenConnector integration (DO-753). A self-hosted connector gateway,
+	// parallel to Composio. Gated by OPENCONNECTOR_BASE_URL plus
+	// OPENCONNECTOR_API_KEY (a runtime token); the connect/disconnect flow
+	// additionally needs OPENCONNECTOR_ADMIN_TOKEN. When unset the channel is
+	// off and the gateway falls back to Composio. The two channels are
+	// independent: an app slug served by OpenConnector routes there,
+	// everything else to Composio. The connect-state secret and callback base
+	// are deployment-level and shared with the Composio derivation.
+	if ocBase := strings.TrimSpace(os.Getenv("OPENCONNECTOR_BASE_URL")); ocBase != "" {
+		if ocKey := strings.TrimSpace(os.Getenv("OPENCONNECTOR_API_KEY")); ocKey != "" {
+			ocClient, err := openconnectorsdk.NewClient(openconnectorsdk.Options{
+				BaseURL:      ocBase,
+				RuntimeToken: ocKey,
+				AdminToken:   strings.TrimSpace(os.Getenv("OPENCONNECTOR_ADMIN_TOKEN")),
+			})
+			if err != nil {
+				slog.Error("openconnector: SDK client init failed; openconnector integration disabled", "error", err)
+			} else {
+				stateSecret := composioStateSecret()
+				callbackBase := composioCallbackBaseURL(signupConfig.PublicURL)
+				switch {
+				case len(stateSecret) == 0:
+					slog.Error("openconnector: no state secret (set COMPOSIO_STATE_SECRET or JWT_SECRET); openconnector integration disabled")
+				case callbackBase == "":
+					slog.Error("openconnector: no callback base url (set COMPOSIO_CALLBACK_BASE_URL or MULTICA_PUBLIC_URL); openconnector integration disabled")
+				default:
+					ocSvc, serr := openconnectorinteg.NewService(ocClient, openconnectorinteg.Config{
+						StateSecret:     stateSecret,
+						CallbackBaseURL: callbackBase,
+						FrontendBaseURL: appURLFromEnv(),
+					})
+					if serr != nil {
+						slog.Error("openconnector: service init failed; openconnector integration disabled", "error", serr)
+					} else {
+						h.OpenConnector = ocSvc
+						slog.Info("openconnector integration enabled", "base_url", ocBase)
+					}
+				}
+			}
+		} else {
+			slog.Info("openconnector integration disabled (OPENCONNECTOR_API_KEY not set)")
+		}
+	} else {
+		slog.Info("openconnector integration disabled (OPENCONNECTOR_BASE_URL not set)")
+	}
+
 	// Composio integration (MUL-3720). Gated by COMPOSIO_API_KEY plus the
 	// composio_mcp_apps feature flag. The env var is the project-scoped key the
 	// standalone SDK authenticates Composio with (sent as x-api-key; the project
@@ -1556,6 +1604,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 							Queries:       queries,
 							TxStarter:     pool,
 							Composio:      svc,
+							OpenConnector: h.OpenConnector,
 							TokenSecret:   connectedapps.DeriveTokenSecret(stateSecret),
 							PublicBaseURL: callbackBase,
 							Bus:           bus,
@@ -1932,6 +1981,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Auth group made a missing cookie a hard 401, breaking the flow for exactly
 	// the browsers above; the other four composio endpoints stay session-gated.
 	r.Get("/api/integrations/composio/callback", h.ComposioCallback)
+	// OpenConnector OAuth callback (DO-753). Public for the same reason as the
+	// Composio callback; identity comes from the HMAC-signed `state` param.
+	r.Get("/api/integrations/openconnector/callback", h.OpenConnectorCallback)
 	// Apps MCP gateway (MUL-8516). Outside the Auth group: a run presents its
 	// task-scoped bearer token, verified by the gateway itself.
 	r.Post("/api/apps/mcp", h.AppsGateway)
@@ -2499,6 +2551,17 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Get("/connections", h.ListComposioConnections)
 			r.Delete("/connections/{id}", h.DeleteComposioConnection)
 			r.Get("/connections/{id}/impact", h.GetComposioConnectionImpact)
+		})
+
+		// OpenConnector integration (DO-753). Session-gated like Composio's;
+		// the OAuth callback is public and registered with the other public
+		// routes above. Returns 403 when OPENCONNECTOR_* is unset.
+		r.Route("/api/integrations/openconnector", func(r chi.Router) {
+			r.Use(handler.RequireHumanActor)
+			r.Post("/connect/init", h.OpenConnectorConnectInit)
+			r.Get("/providers", h.ListOpenConnectorProviders)
+			r.Get("/connections", h.ListOpenConnectorConnections)
+			r.Delete("/connections/{service}", h.DeleteOpenConnectorConnection)
 		})
 
 		// User-scoped invitation routes (no workspace context required).
