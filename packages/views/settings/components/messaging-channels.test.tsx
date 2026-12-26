@@ -687,7 +687,7 @@ describe("workspace overview", () => {
     });
     show(<ChannelsTab />);
     expect(screen.queryByText("WeCom")).toBeNull();
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(5));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(6));
     expect(screen.queryByText("WeCom")).toBeNull();
   });
 
@@ -749,7 +749,7 @@ describe("workspace overview", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: "Scan again" }));
       await waitFor(() => expect(api[method]).toHaveBeenCalledTimes(2));
-      await waitFor(() => expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(6));
+      await waitFor(() => expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(7));
     },
   );
 });
