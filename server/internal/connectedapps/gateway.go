@@ -439,12 +439,21 @@ func (s *Service) toolListApps(ctx context.Context, rn *run) map[string]any {
 }
 
 // appForTool finds the agent app a tool slug belongs to by its prefix.
+// Composio tool slugs are SCREAMING_SNAKE_CASE (`GITHUB_SEND_EMAIL`);
+// OpenConnector action ids are `<service>.<name>` (`github.get_current_user`).
 func (rn *run) appForTool(tool string) (db.AgentApp, bool) {
 	upper := strings.ToUpper(tool)
 	best := ""
 	for slug := range rn.apps {
 		prefix := strings.ToUpper(slug) + "_"
 		if strings.HasPrefix(upper, prefix) && len(slug) > len(best) {
+			best = slug
+		}
+	}
+	// OpenConnector action ids use a dot separator and lowercase service slug.
+	for slug := range rn.apps {
+		prefix := slug + "."
+		if strings.HasPrefix(tool, prefix) && len(slug) > len(best) {
 			best = slug
 		}
 	}
@@ -477,6 +486,9 @@ func (s *Service) toolSearch(ctx context.Context, rn *run, slug, query string) m
 	}
 	if s.IsCLIApp(slug) {
 		return cliAppHint()
+	}
+	if s.isOpenConnectorApp(ctx, slug) {
+		return s.openconnectorSearch(ctx, rn, app, slug, query)
 	}
 	tools, err := s.composio.ListToolkitTools(ctx, slug)
 	if err != nil {
@@ -539,6 +551,9 @@ func (s *Service) toolGet(ctx context.Context, rn *run, toolSlug string) map[str
 	if s.IsCLIApp(app.ToolkitSlug) {
 		return cliAppHint()
 	}
+	if s.isOpenConnectorApp(ctx, app.ToolkitSlug) {
+		return s.openconnectorGet(ctx, rn, app, toolSlug)
+	}
 	tool, err := s.composio.GetTool(ctx, app.ToolkitSlug, toolSlug)
 	if err != nil {
 		return textResult("tool not found", true)
@@ -568,6 +583,9 @@ func (s *Service) toolRun(ctx context.Context, rn *run, toolSlug string, args ma
 	}
 	if s.IsCLIApp(slug) {
 		return cliAppHint()
+	}
+	if s.isOpenConnectorApp(ctx, slug) {
+		return s.openconnectorRun(ctx, rn, app, slug, toolSlug, args)
 	}
 	tool, err := s.composio.GetTool(ctx, slug, toolSlug)
 	if err != nil {
@@ -650,6 +668,126 @@ func (s *Service) refuseCall(ctx context.Context, rn *run, app db.AgentApp, call
 // daemons), never pointing at an unverified `lark-cli` on PATH.
 func cliAppHint() map[string]any {
 	return textResult("Feishu / Lark is a CLI app, not a gateway app. Follow the Feishu / Lark instructions under Connected Apps: run `multica app feishu <args...>` (or `LARK_CLI_PATH` on older daemons), never `lark-cli` from `PATH`, and if the CLI is unavailable, report that instead. For a not-connected account, an expired sign-in, or missing scopes, call apps_request_connection (passing `scopes` for additional permissions) and end your turn.", true)
+}
+
+// isOpenConnectorApp reports whether slug is served by the self-hosted
+// OpenConnector channel (DO-753). False when the channel is off or the slug is
+// not an OpenConnector provider, in which case the gateway falls through to
+// Composio.
+func (s *Service) isOpenConnectorApp(ctx context.Context, slug string) bool {
+	return s.openconnector != nil && s.openconnector.IsProvider(ctx, slug)
+}
+
+// openconnectorClass maps an OpenConnector operationType to a gateway action
+// class. "read" is the only non-mutating operation type; everything else is a
+// write, which ClassifyCall refines into delete/share/send from the arguments.
+func openconnectorClass(operationType string) string {
+	if strings.EqualFold(strings.TrimSpace(operationType), "read") {
+		return ClassRead
+	}
+	return ClassWrite
+}
+
+func (s *Service) openconnectorSearch(ctx context.Context, rn *run, app db.AgentApp, slug, query string) map[string]any {
+	tools, err := s.openconnector.ListTools(ctx, slug)
+	if err != nil {
+		slog.Warn("connectedapps: list openconnector tools failed", "app", slug, "error", err)
+		return textResult("could not load this app's tools right now; try again later", true)
+	}
+	terms := strings.Fields(strings.ToLower(query))
+	type hit struct {
+		Tool        string `json:"tool"`
+		Description string `json:"description"`
+		Class       string `json:"class"`
+		Policy      string `json:"policy"`
+		score       int
+	}
+	policies := map[string]string{}
+	var hits []hit
+	for _, t := range tools {
+		hay := strings.ToLower(t.Slug + " " + t.Name + " " + t.Description)
+		score := 0
+		for _, term := range terms {
+			if strings.Contains(hay, term) {
+				score++
+			}
+		}
+		if len(terms) > 0 && score == 0 {
+			continue
+		}
+		class := openconnectorClass(t.OperationType)
+		policy, ok := policies[class]
+		if !ok {
+			policy, _, err = s.policyFor(ctx, rn, app, class)
+			if err != nil {
+				policy = "account_not_connected"
+			}
+			policies[class] = policy
+		}
+		hits = append(hits, hit{Tool: t.Slug, Description: truncate(t.Description, 220), Class: class, Policy: policy, score: score})
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
+	if len(hits) > maxSearchResults {
+		hits = hits[:maxSearchResults]
+	}
+	return jsonResult(map[string]any{"app": slug, "tools": hits})
+}
+
+func (s *Service) openconnectorGet(ctx context.Context, rn *run, app db.AgentApp, toolSlug string) map[string]any {
+	tool, err := s.openconnector.GetTool(ctx, app.ToolkitSlug, toolSlug)
+	if err != nil {
+		return textResult("tool not found", true)
+	}
+	class := openconnectorClass(tool.OperationType)
+	policy, _, err := s.policyFor(ctx, rn, app, class)
+	if err != nil {
+		policy = "account_not_connected"
+	}
+	return jsonResult(map[string]any{
+		"tool":         tool.Slug,
+		"description":  tool.Description,
+		"class":        class,
+		"policy":       policy,
+		"input_schema": tool.InputParameters,
+	})
+}
+
+func (s *Service) openconnectorRun(ctx context.Context, rn *run, app db.AgentApp, slug, toolSlug string, args map[string]any) map[string]any {
+	tool, err := s.openconnector.GetTool(ctx, slug, toolSlug)
+	if err != nil {
+		return textResult("tool not found", true)
+	}
+	class := ClassifyCall(openconnectorClass(tool.OperationType), tool.Slug, args)
+	call := toolCall{
+		workspaceID: rn.workspaceID, taskID: rn.task.ID, agentID: rn.agent.ID,
+		issueID: rn.task.IssueID, chatSessionID: rn.task.ChatSessionID, triggeredBy: rn.triggeredBy,
+		toolkit: slug, tool: tool.Slug, class: class,
+	}
+	policy, acct, err := s.policyFor(ctx, rn, app, class)
+	call.acct = acct
+	if err != nil {
+		if err == ErrAccountMissing {
+			return textResult(fmt.Sprintf("the %s account for %s is not connected. Call %s to ask for it, then end your turn.", app.AccountScope, slug, toolRequestConnection), true)
+		}
+		return textResult("could not resolve the account for this app", true)
+	}
+	if refusal := s.refuseCall(ctx, rn, app, &call, policy); refusal != nil {
+		return refusal
+	}
+	if exceeded := s.overQuota(ctx, &call); exceeded != nil {
+		return textResult(exceeded.Message(), true)
+	}
+	data, err := s.openconnector.ExecuteTool(ctx, slug, acct.connectedAccountID, tool.Slug, args)
+	s.touch(ctx, rn.workspaceID, acct)
+	if err != nil {
+		call.outcome, call.err = "error", truncate(err.Error(), 500)
+		logExecutionFailure(ctx, call, "request_failed")
+		s.recordCall(ctx, call)
+		return textResult("the app call failed: "+truncate(err.Error(), 500), true)
+	}
+	call.outcome = "ok"
+	s.recordCall(ctx, call)
+	return jsonResult(data)
 }
 
 func parseRequestedScopes(raw string) []string {
@@ -767,6 +905,9 @@ func (s *Service) knownToolkit(ctx context.Context, slug string) (bool, error) {
 		return true, nil
 	}
 	if _, ok := s.RemoteApp(slug); ok {
+		return true, nil
+	}
+	if s.isOpenConnectorApp(ctx, slug) {
 		return true, nil
 	}
 	if _, ok := Curated(slug); ok {
