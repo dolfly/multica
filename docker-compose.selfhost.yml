@@ -135,6 +135,8 @@ services:
       # this single URL when it is configured.
       MULTICA_CLOUD_URL: ${MULTICA_CLOUD_URL:-}
       MULTICA_CLOUD_SERVICE_TOKEN: ${MULTICA_CLOUD_SERVICE_TOKEN:-}
+      # Self-hosted license mode (DO-757): key for the admin-applied license.
+      MULTICA_LICENSE_TOKEN: ${MULTICA_LICENSE_TOKEN:-}
       GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
       # Required for new connections: verify the installing user's access.

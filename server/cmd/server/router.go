@@ -565,7 +565,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// providers stay nil and the historical self-hosted (unlimited) behavior is
 	// preserved exactly.
 	if signupConfig.CloudURL == "" && opts.FeatureFlags.IsEnabled(context.Background(), featureflags.BillingWorkspaceSubscriptions, false) {
-		local := selfhostbilling.New(queries)
+		local := selfhostbilling.New(queries).WithLicenseToken(os.Getenv("MULTICA_LICENSE_TOKEN"))
 		h.SelfHostedSubscriptions = local
 		h.Entitlements = local
 		h.Features = local

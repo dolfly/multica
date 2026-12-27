@@ -20,7 +20,8 @@
       "incomplete_expired": "開通已過期",
       "paused": "已暫停",
       "unpaid": "未付款",
-      "unknown": "未知狀態"
+      "unknown": "未知狀態",
+      "expired": "已過期"
     },
     "load_failed": {
       "title": "帳單服務暫時不可用",
@@ -165,16 +166,18 @@
       "portal_unavailable": "這個工作區暫時沒有可用的 Stripe Billing Portal。"
     },
     "license": {
-      "title": "方案與席位",
-      "description": "設定此工作區的方案與已購席位。免費方案記錄 0 個席位；付費方案至少需要 1 個席位。",
-      "plan_label": "方案",
-      "seats_label": "已購席位",
-      "seats_hint": "此工作區已購買的席位數。超過該數量的成員無法新增。",
-      "save": "儲存",
-      "success": "方案與席位已更新。",
-      "error_title": "無法更新方案與席位",
+      "title": "授權",
+      "description": "套用簽名授權以設定此工作區的方案與席位。",
+      "label": "授權",
+      "placeholder": "貼上授權字串",
+      "hint": "方案與席位來自授權。套用新授權將取代目前方案與席位。",
+      "applied": "目前授權：{{id}}",
+      "expires": "到期 {{date}}",
+      "save": "套用",
+      "success": "授權已套用。",
+      "error_title": "無法套用授權",
       "error_unreadable": "伺服器回應無法解析，目前方案已重新整理。",
-      "error_failed": "無法更新方案與席位，請稍後再試。"
+      "error_failed": "無法套用授權，請稍後再試。"
     },
     "limits": {
       "title": "用量與限額",

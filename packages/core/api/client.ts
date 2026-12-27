@@ -3473,8 +3473,8 @@ export class ApiClient {
     );
   }
 
-  // Self-hosted license backend (DO-755): an admin records the workspace's
-  // plan and purchased seats; the server answers with the refreshed summary.
+  // Self-hosted license backend (DO-757): an admin applies a signed license
+  // string; the server decrypts it and answers with the refreshed summary.
   // Owner/admin only (the server re-checks the role), and 404 when a Cloud URL
   // is configured, so the caller must only offer it in self-hosted mode.
   async setSelfHostedWorkspaceSubscription(
@@ -3482,7 +3482,7 @@ export class ApiClient {
   ): Promise<WorkspaceSubscriptionSummary | null> {
     const res = await this.fetchRaw("/api/cloud-subscriptions/license", {
       method: "PUT",
-      body: JSON.stringify({ plan: data.plan, seats: data.seats }),
+      body: JSON.stringify({ license: data.license }),
       extraHeaders: { "Content-Type": "application/json" },
     });
     const raw = (await res.json()) as unknown;

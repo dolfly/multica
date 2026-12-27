@@ -20,7 +20,8 @@
       "incomplete_expired": "开通已过期",
       "paused": "已暂停",
       "unpaid": "未付款",
-      "unknown": "未知状态"
+      "unknown": "未知状态",
+      "expired": "已过期"
     },
     "load_failed": {
       "title": "账单服务暂时不可用",
@@ -165,16 +166,18 @@
       "portal_unavailable": "这个工作区暂时没有可用的 Stripe Billing Portal。"
     },
     "license": {
-      "title": "套餐与席位",
-      "description": "设置此工作区的套餐与已购席位。免费套餐记录 0 个席位；付费套餐至少需要 1 个席位。",
-      "plan_label": "套餐",
-      "seats_label": "已购席位",
-      "seats_hint": "此工作区已购买的席位数。超过该数量的成员无法添加。",
-      "save": "保存",
-      "success": "套餐与席位已更新。",
-      "error_title": "无法更新套餐与席位",
+      "title": "许可证",
+      "description": "应用签名许可证以设置此工作区的套餐与席位。",
+      "label": "许可证",
+      "placeholder": "粘贴许可证字符串",
+      "hint": "套餐与席位来自许可证。应用新许可证将替换当前套餐与席位。",
+      "applied": "当前许可证：{{id}}",
+      "expires": "到期 {{date}}",
+      "save": "应用",
+      "success": "许可证已应用。",
+      "error_title": "无法应用许可证",
       "error_unreadable": "服务器响应无法解析，当前套餐已刷新。",
-      "error_failed": "无法更新套餐与席位，请稍后重试。"
+      "error_failed": "无法应用许可证，请稍后重试。"
     },
     "limits": {
       "title": "用量与限额",

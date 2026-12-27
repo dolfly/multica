@@ -520,7 +520,7 @@ export type {
   ChangeWorkspacePlanRequest,
   ChangeWorkspacePlanResponse,
   WorkspaceSubscriptionSeatReconcileResult,
-  SelfHostedWorkspacePlan,
+  WorkspaceSubscriptionLicense,
   SetSelfHostedWorkspaceSubscriptionRequest,
   CreateWorkspaceSubscriptionPortalResponse,
   PaidFeature,

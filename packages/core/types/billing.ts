@@ -316,6 +316,17 @@ export interface WorkspaceSubscriptionSummary {
    * subscription is in effect, and on a cloud that predates trials.
    */
   trial: WorkspaceTrial | null;
+  /**
+   * The applied self-hosted license's identity, expiry and note. Null on the
+   * managed cloud and when no license has been applied (DO-757 license mode).
+   */
+  license?: WorkspaceSubscriptionLicense | null;
+}
+
+export interface WorkspaceSubscriptionLicense {
+  id: string;
+  expiresAt?: string | null;
+  note?: string | null;
 }
 
 export interface WorkspaceScheduledPlanChange {
@@ -625,20 +636,12 @@ export interface WorkspaceSubscriptionSeatReconcileResult {
 }
 
 /**
- * The plan an admin can set on the self-hosted license backend (DO-755): the
- * four known plans. `free` records zero purchased seats; the paid plans are
- * seat-governed and require at least one.
- */
-export type SelfHostedWorkspacePlan = "free" | WorkspaceSubscriptionPaidPlan;
-
-/**
- * The admin-managed plan + seat change for the self-hosted license backend
- * (`PUT /api/cloud-subscriptions/license`). The server answers with the
- * refreshed workspace subscription summary.
+ * The admin-applied license for the self-hosted license backend (DO-757). The
+ * server decrypts the string with MULTICA_LICENSE_TOKEN and records its plan
+ * and seats; the client never sees the plan inside the license.
  */
 export interface SetSelfHostedWorkspaceSubscriptionRequest {
-  plan: SelfHostedWorkspacePlan;
-  seats: number;
+  license: string;
 }
 
 export interface CreateWorkspaceSubscriptionPortalResponse {

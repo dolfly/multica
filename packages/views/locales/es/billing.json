@@ -20,7 +20,8 @@
       "incomplete_expired": "Configuración caducada",
       "paused": "En pausa",
       "unpaid": "Sin pagar",
-      "unknown": "Estado desconocido"
+      "unknown": "Estado desconocido",
+      "expired": "Caducado"
     },
     "load_failed": {
       "title": "La facturación no está disponible temporalmente",
@@ -166,16 +167,18 @@
       "portal_unavailable": "No hay ningún portal de facturación de Stripe disponible para este espacio de trabajo."
     },
     "license": {
-      "title": "Plan y asientos",
-      "description": "Establece el plan de este espacio y los asientos comprados. El plan gratuito registra cero asientos; un plan de pago requiere al menos uno.",
-      "plan_label": "Plan",
-      "seats_label": "Asientos comprados",
-      "seats_hint": "Cuántos asientos ha comprado este espacio. No se pueden añadir miembros por encima de esta cifra.",
-      "save": "Guardar",
-      "success": "Plan y asientos actualizados.",
-      "error_title": "No se pudo actualizar el plan y los asientos",
-      "error_unreadable": "La respuesta del servidor no se pudo leer. Se ha actualizado el plan actual.",
-      "error_failed": "No se pudo actualizar el plan y los asientos. Inténtalo de nuevo en un momento."
+      "title": "Licencia",
+      "description": "Aplica una licencia firmada para definir el plan y los asientos de este espacio.",
+      "label": "Licencia",
+      "placeholder": "Pega la cadena de licencia",
+      "hint": "El plan y los asientos provienen de la licencia. Aplicar una nueva licencia reemplaza el plan y los asientos actuales.",
+      "applied": "Licencia actual: {{id}}",
+      "expires": "Vence el {{date}}",
+      "save": "Aplicar",
+      "success": "Licencia aplicada.",
+      "error_title": "No se pudo aplicar la licencia",
+      "error_unreadable": "La respuesta del servidor no se pudo leer. El plan actual se ha actualizado.",
+      "error_failed": "No se pudo aplicar la licencia. Inténtalo de nuevo en un momento."
     },
     "limits": {
       "title": "Uso y límites",

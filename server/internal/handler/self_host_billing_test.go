@@ -20,15 +20,29 @@ import (
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/selfhostbilling"
+	"github.com/multica-ai/multica/server/internal/selfhostlicense"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+// testLicenseToken is the deployment token the license test surface is wired
+// with. The license package's Issue/Parse round-trips against it.
+const testLicenseToken = "test-license-token"
+
+func issueTestLicense(t *testing.T, lic selfhostlicense.License) string {
+	t.Helper()
+	enc, err := selfhostlicense.Issue(selfhostlicense.Key(testLicenseToken), lic)
+	if err != nil {
+		t.Fatalf("issue license: %v", err)
+	}
+	return enc
+}
 
 // useSelfHostedBilling wires the local license backend into the shared
 // handler the way cmd/server/router.go does for a flagged self-hosted
 // deployment, and removes the workspace's subscription rows afterwards.
 func useSelfHostedBilling(t *testing.T) *selfhostbilling.Service {
 	t.Helper()
-	local := selfhostbilling.New(db.New(testPool))
+	local := selfhostbilling.New(db.New(testPool)).WithLicenseToken(testLicenseToken)
 
 	prevSubs := testHandler.SelfHostedSubscriptions
 	prevEntitlements := testHandler.Entitlements
@@ -136,8 +150,8 @@ func TestSelfHostedSetLicenseLifecycle(t *testing.T) {
 	useSelfHostedBilling(t)
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
 
-	put := func(role string, body map[string]any) *httptest.ResponseRecorder {
-		req := withCloudSubscriptionWorkspace(newRequest(http.MethodPut, "/api/cloud-subscriptions/license", body), role)
+	put := func(role string, license string) *httptest.ResponseRecorder {
+		req := withCloudSubscriptionWorkspace(newRequest(http.MethodPut, "/api/cloud-subscriptions/license", map[string]any{"license": license}), role)
 		w := httptest.NewRecorder()
 		testHandler.SetSelfHostedWorkspaceSubscription(w, req)
 		return w
@@ -145,7 +159,7 @@ func TestSelfHostedSetLicenseLifecycle(t *testing.T) {
 
 	// Probe the workspace's real headcount first: the shared fixture's
 	// membership depends on which other tests already ran in the shard.
-	w := put("owner", map[string]any{"plan": "pro", "seats": 100})
+	w := put("owner", issueTestLicense(t, selfhostlicense.License{LicenseID: "lic-probe", Plan: "pro", Seats: 100, IssuedAt: time.Now().UTC()}))
 	if w.Code != http.StatusOK {
 		t.Fatalf("PUT probe status = %d, body = %s", w.Code, w.Body.String())
 	}
@@ -155,7 +169,7 @@ func TestSelfHostedSetLicenseLifecycle(t *testing.T) {
 	}
 	used := probe.SeatCapacity.Used
 
-	w = put("owner", map[string]any{"plan": "pro", "seats": used + 2})
+	w = put("owner", issueTestLicense(t, selfhostlicense.License{LicenseID: "lic-pro", Plan: "pro", Seats: int32(used + 2), IssuedAt: time.Now().UTC()}))
 	if w.Code != http.StatusOK {
 		t.Fatalf("PUT pro status = %d, body = %s", w.Code, w.Body.String())
 	}
@@ -178,7 +192,7 @@ func TestSelfHostedSetLicenseLifecycle(t *testing.T) {
 	}
 
 	// Downgrade to free: seats normalize to zero, version keeps bumping.
-	w = put("admin", map[string]any{"plan": "free"})
+	w = put("admin", issueTestLicense(t, selfhostlicense.License{LicenseID: "lic-free", Plan: "free", Seats: 0, IssuedAt: time.Now().UTC()}))
 	if w.Code != http.StatusOK {
 		t.Fatalf("PUT free status = %d, body = %s", w.Code, w.Body.String())
 	}
@@ -203,14 +217,17 @@ func TestSelfHostedSetLicenseValidation(t *testing.T) {
 		return w
 	}
 
+	expired := time.Now().Add(-time.Hour).UTC()
 	cases := []struct {
 		name string
 		body map[string]any
 	}{
-		{"unknown plan", map[string]any{"plan": "enterprise", "seats": 3}},
-		{"paid plan without seats", map[string]any{"plan": "pro"}},
-		{"negative seats", map[string]any{"plan": "pro", "seats": -1}},
-		{"trial ending in the past", map[string]any{"plan": "pro", "seats": 2, "trial_ends_at": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)}},
+		{"missing license", map[string]any{}},
+		{"invalid license", map[string]any{"license": "not-a-license"}},
+		{"expired license", map[string]any{"license": issueTestLicense(t, selfhostlicense.License{LicenseID: "lic-exp", Plan: "pro", Seats: 2, IssuedAt: time.Now().Add(-2 * time.Hour).UTC(), ExpiresAt: &expired})}},
+		{"unknown plan", map[string]any{"license": issueTestLicense(t, selfhostlicense.License{LicenseID: "lic-plan", Plan: "enterprise", Seats: 3, IssuedAt: time.Now().UTC()})}},
+		{"paid plan without seats", map[string]any{"license": issueTestLicense(t, selfhostlicense.License{LicenseID: "lic-seats", Plan: "pro", Seats: 0, IssuedAt: time.Now().UTC()})}},
+		{"negative seats", map[string]any{"license": issueTestLicense(t, selfhostlicense.License{LicenseID: "lic-neg", Plan: "pro", Seats: -1, IssuedAt: time.Now().UTC()})}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -221,7 +238,8 @@ func TestSelfHostedSetLicenseValidation(t *testing.T) {
 	}
 
 	t.Run("member cannot manage the license", func(t *testing.T) {
-		if w := put("member", map[string]any{"plan": "pro", "seats": 3}); w.Code != http.StatusForbidden {
+		license := issueTestLicense(t, selfhostlicense.License{LicenseID: "lic-mem", Plan: "pro", Seats: 3, IssuedAt: time.Now().UTC()})
+		if w := put("member", map[string]any{"license": license}); w.Code != http.StatusForbidden {
 			t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 		}
 	})
@@ -288,8 +306,8 @@ func TestSelfHostedEntitlementFollowsRecordedPlan(t *testing.T) {
 	}
 
 	// A recorded paid plan unseats the member and guest caps and unlocks
-	// every paid feature; the plan's own storage and dashboard-history
-	// allowances stay enforced.
+	// Business-tier features; Pro still locks the Business-only features and
+	// its per-seat storage allowance stays enforced.
 	if _, err := local.SetPlan(ctx, wsUUID, selfhostbilling.SetPlanParams{Plan: selfhostbilling.PlanPro, Seats: 2}); err != nil {
 		t.Fatalf("SetPlan pro: %v", err)
 	}
@@ -299,12 +317,23 @@ func TestSelfHostedEntitlementFollowsRecordedPlan(t *testing.T) {
 		}
 	}
 	d = local.Gate(ctx, wsUUID, entitlement.GateStorageBytes)
-	if d.Gate.Action != entitlement.ActionEnforce || d.Gate.Limit == nil || *d.Gate.Limit != 50<<30 {
-		t.Fatalf("pro storage gate = %+v, want enforce limit 50 GiB", d.Gate)
+	if d.Gate.Action != entitlement.ActionEnforce || d.Gate.Limit == nil || *d.Gate.Limit != 2*10<<30 {
+		t.Fatalf("pro storage gate = %+v, want enforce limit 20 GiB (2 seats x 10 GiB)", d.Gate)
 	}
-	for _, feature := range entitlement.Features() {
+	for _, feature := range []entitlement.FeatureName{
+		entitlement.FeaturePrivateProjects, entitlement.FeatureGuests,
+		entitlement.FeatureAgentInvocationMembers, entitlement.FeatureTeamAppAccounts,
+		entitlement.FeatureSecretScanning,
+	} {
+		if f := local.Feature(ctx, wsUUID, feature); f.Action != entitlement.ActionEnforce {
+			t.Fatalf("pro plan must lock %s, got %+v", feature, f)
+		}
+	}
+	for _, feature := range []entitlement.FeatureName{
+		entitlement.FeatureRuntimeMemberSharing, entitlement.FeatureSkillAccessMembers,
+	} {
 		if f := local.Feature(ctx, wsUUID, feature); f.Action != entitlement.ActionOff {
-			t.Fatalf("pro plan must unlock %s, got %+v", feature, f)
+			t.Fatalf("pro plan must keep %s unlocked, got %+v", feature, f)
 		}
 	}
 

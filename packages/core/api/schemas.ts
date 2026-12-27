@@ -4647,6 +4647,18 @@ export const WorkspaceSubscriptionSummarySchema = z
       .nullable()
       .optional()
       .catch(null),
+    // Absent on the managed cloud and when no self-hosted license is applied
+    // (DO-757). A malformed value reads as no license.
+    license: z
+      .object({
+        id: z.string().min(1),
+        expires_at: z.string().optional(),
+        note: z.string().optional(),
+      })
+      .loose()
+      .nullable()
+      .optional()
+      .catch(null),
   })
   .loose()
   .transform(
@@ -4731,6 +4743,13 @@ export const WorkspaceSubscriptionSummarySchema = z
             state: value.trial.state,
             startedAt: value.trial.started_at,
             endsAt: value.trial.ends_at,
+          }
+        : null,
+      license: value.license
+        ? {
+            id: value.license.id,
+            expiresAt: value.license.expires_at ?? null,
+            note: value.license.note ?? null,
           }
         : null,
     }),

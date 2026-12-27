@@ -1,19 +1,20 @@
 // Package selfhostbilling is the self-hosted workspace subscription backend
-// (DO-755, plan B: admin-managed license, no Stripe).
+// (DO-755 plan B → DO-757 license mode).
 //
 // Multica Cloud keeps commercial inputs — plan names, subscription-state
 // mapping, limit values, policy switches — in its own product database and
 // serves them through the private entitlement-policy and seat-capacity
 // endpoints. A self-hosted deployment has none of that, so this package is the
-// local counterpart: an admin sets a workspace's plan and purchased seats, and
-// the entitlement provider plus seat-capacity executor derive enforcement from
+// local counterpart: an admin applies a signed license (decrypted by the
+// handler) that sets a workspace's plan and purchased seats, and the
+// entitlement provider plus seat-capacity executor derive enforcement from
 // those facts.
 //
-// The plan catalog below is fork-specific: it contains default limit values
-// that dolfly's fork can tune without touching Cloud. It deliberately does not
-// enforce autopilot_runs, app_tool_calls or api_requests gates — those are
-// metered Cloud budgets with no self-hosted equivalent — and reports them off
-// (unlimited), matching the pre-existing self-hosted behavior for those paths.
+// The plan catalog below is fork-specific and aligned to the official plan
+// copy (DO-757). It deliberately does not enforce autopilot_runs,
+// app_tool_calls or api_requests gates — those are metered Cloud budgets with
+// no self-hosted equivalent — and reports them off (unlimited), matching the
+// pre-existing self-hosted behavior for those paths.
 package selfhostbilling
 
 import (
@@ -32,53 +33,74 @@ const (
 	PlanScale    PlanName = "scale"
 )
 
-// Default limit values. These are fork-specific defaults, not Cloud's values:
-// Cloud's per-plan numbers are commercial configuration that lives in Cloud.
+// Default limit values, aligned to the official plan copy (DO-757). They are
+// fork-specific defaults, not Cloud's values: Cloud's per-plan numbers are
+// commercial configuration that lives in Cloud.
 const (
-	// freeMemberLimit caps members on the free plan. Paid plans are governed
-	// by purchased seats instead.
+	// freeMemberLimit caps members on the free plan. Pro and Business are
+	// governed by purchased seats; Scale is flat-rate with unlimited members.
 	freeMemberLimit = 3
 	// freeGuestLimit forbids guests on the free plan (the guests feature is
-	// locked there too).
-	freeGuestLimit = 0
+	// locked there too). Business allows up to businessGuestLimit free guests.
+	freeGuestLimit     = 0
+	businessGuestLimit = 50
 
-	// Storage allowances in bytes.
-	freeStorageBytes     int64 = 1 << 30   // 1 GiB
-	proStorageBytes      int64 = 50 << 30  // 50 GiB
-	businessStorageBytes int64 = 500 << 30 // 500 GiB
-	// PlanScale has no storage ceiling.
+	// Storage allowances in bytes. Pro and Business are per purchased seat;
+	// Free is a flat workspace allowance; Scale has no storage ceiling.
+	freeStorageBytes            int64 = 1 << 30   // 1 GiB
+	proStorageBytesPerSeat      int64 = 10 << 30  // 10 GiB per seat
+	businessStorageBytesPerSeat int64 = 100 << 30 // 100 GiB per seat
 
-	// freeDashboardHistoryDays and paidDashboardHistoryDays bound the dashboard
-	// history range. The paid value is the product maximum.
+	// Dashboard history range in days.
 	freeDashboardHistoryDays = 30
-	paidDashboardHistoryDays = entitlement.MaxDashboardHistoryDays
+	proDashboardHistoryDays  = 90
+	paidDashboardHistoryDays = entitlement.MaxDashboardHistoryDays // 365
 )
 
 // Plan is the enforcement profile of one self-hosted plan.
 type Plan struct {
 	Name PlanName
 	// MemberLimit caps members (and live pending invitations) on the plan. A
-	// nil limit means members are governed by purchased seats instead
-	// (SeatGoverned).
+	// nil limit means members are either governed by purchased seats
+	// (SeatGoverned) or unlimited (Scale).
 	MemberLimit *int
 	// GuestLimit caps guests. Nil means guests are unlimited.
 	GuestLimit *int
-	// StorageBytes caps attachment storage in bytes. Nil means unlimited.
+	// StorageBytes caps attachment storage in bytes. When PerSeatStorage is
+	// true it is a per-seat allowance (effective limit = seats × StorageBytes);
+	// otherwise it is a flat workspace allowance. Nil means unlimited.
 	StorageBytes *int64
+	// PerSeatStorage reports whether StorageBytes multiplies by purchased seats.
+	PerSeatStorage bool
 	// DashboardHistoryDays caps the dashboard history range in days. Nil means
 	// the request maximum applies.
 	DashboardHistoryDays *int
 	// LockedFeatures lists the paid features the plan does not include.
 	LockedFeatures []entitlement.FeatureName
 	// SeatGoverned reports whether the plan caps members by purchased seats.
+	// Pro and Business are seat-governed; Scale is flat-rate (unlimited).
 	SeatGoverned bool
 }
 
 // allLockedFeatures is every paid feature the local backend understands. The
-// free plan locks them all; every paid plan unlocks them all, so "付费 feature
-// 锁定" is reproducible per feature.
+// free plan locks them all.
 func allLockedFeatures() []entitlement.FeatureName {
 	return entitlement.Features()
+}
+
+// businessLockedFeatures are the Business-tier paid features that Pro locks.
+// runtime_member_sharing and skill_access_members are left unlocked on Pro:
+// their tier is not stated in the official copy, so the historical self-hosted
+// behavior (unlocked on every paid plan) is preserved rather than rolling a
+// paid feature back without evidence (DO-757).
+func businessLockedFeatures() []entitlement.FeatureName {
+	return []entitlement.FeatureName{
+		entitlement.FeaturePrivateProjects,
+		entitlement.FeatureGuests,
+		entitlement.FeatureAgentInvocationMembers,
+		entitlement.FeatureTeamAppAccounts,
+		entitlement.FeatureSecretScanning,
+	}
 }
 
 func intPtr(v int) *int       { return &v }
@@ -91,18 +113,20 @@ func plan(name PlanName) Plan {
 	case PlanPro:
 		return Plan{
 			Name: PlanPro, SeatGoverned: true,
-			GuestLimit: nil, StorageBytes: int64Ptr(proStorageBytes),
-			DashboardHistoryDays: intPtr(paidDashboardHistoryDays),
+			GuestLimit: nil, StorageBytes: int64Ptr(proStorageBytesPerSeat), PerSeatStorage: true,
+			DashboardHistoryDays: intPtr(proDashboardHistoryDays),
+			LockedFeatures:       businessLockedFeatures(),
 		}
 	case PlanBusiness:
 		return Plan{
 			Name: PlanBusiness, SeatGoverned: true,
-			GuestLimit: nil, StorageBytes: int64Ptr(businessStorageBytes),
+			GuestLimit:   intPtr(businessGuestLimit),
+			StorageBytes: int64Ptr(businessStorageBytesPerSeat), PerSeatStorage: true,
 			DashboardHistoryDays: intPtr(paidDashboardHistoryDays),
 		}
 	case PlanScale:
 		return Plan{
-			Name: PlanScale, SeatGoverned: true,
+			Name: PlanScale, SeatGoverned: false,
 			GuestLimit: nil, StorageBytes: nil,
 			DashboardHistoryDays: intPtr(paidDashboardHistoryDays),
 		}
@@ -118,7 +142,7 @@ func plan(name PlanName) Plan {
 	}
 }
 
-// Valid reports whether name is a plan the admin may set.
+// Valid reports whether name is a plan a license may set.
 func (n PlanName) Valid() bool {
 	switch n {
 	case PlanFree, PlanPro, PlanBusiness, PlanScale:
@@ -128,6 +152,6 @@ func (n PlanName) Valid() bool {
 	}
 }
 
-// paid reports whether the plan is seat-governed (its members are capped by
-// purchased seats rather than a member limit).
-func (p Plan) paid() bool { return p.SeatGoverned }
+// paid reports whether the plan is a paid plan (anything but Free). Scale is
+// paid but not seat-governed.
+func (p Plan) paid() bool { return p.Name != PlanFree }

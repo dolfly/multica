@@ -20,7 +20,8 @@
       "incomplete_expired": "Setup expired",
       "paused": "Paused",
       "unpaid": "Unpaid",
-      "unknown": "Unknown status"
+      "unknown": "Unknown status",
+      "expired": "Expired"
     },
     "load_failed": {
       "title": "Billing is temporarily unavailable",
@@ -166,16 +167,18 @@
       "portal_unavailable": "No Stripe Billing Portal is available for this workspace."
     },
     "license": {
-      "title": "Plan & seats",
-      "description": "Set this workspace's plan and purchased seats. The free plan records zero seats; a paid plan requires at least one.",
-      "plan_label": "Plan",
-      "seats_label": "Purchased seats",
-      "seats_hint": "How many seats this workspace has bought. Members beyond this count cannot be added.",
-      "save": "Save",
-      "success": "Plan and seats updated.",
-      "error_title": "Couldn't update plan and seats",
+      "title": "License",
+      "description": "Apply a signed license to set this workspace's plan and purchased seats.",
+      "label": "License",
+      "placeholder": "Paste the license string",
+      "hint": "The plan and seat count come from the license. Applying a new license replaces the current plan and seats.",
+      "applied": "Current license: {{id}}",
+      "expires": "Expires {{date}}",
+      "save": "Apply",
+      "success": "License applied.",
+      "error_title": "Couldn't apply the license",
       "error_unreadable": "The server response was unreadable. The current plan has been refreshed.",
-      "error_failed": "Couldn't update the plan and seats. Retry in a moment."
+      "error_failed": "Couldn't apply the license. Retry in a moment."
     },
     "limits": {
       "title": "Usage and limits",

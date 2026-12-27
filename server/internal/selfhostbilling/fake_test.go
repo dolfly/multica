@@ -54,6 +54,9 @@ func (f *fakeStore) SetWorkspaceSubscription(_ context.Context, p db.SetWorkspac
 		TrialStartedAt:      p.TrialStartedAt,
 		TrialEndsAt:         p.TrialEndsAt,
 		CancelAtPeriodEnd:   p.CancelAtPeriodEnd,
+		LicenseID:           p.LicenseID,
+		LicenseExpiresAt:    p.LicenseExpiresAt,
+		LicenseNote:         p.LicenseNote,
 	}
 	f.subs[k] = sub
 	return sub, nil
