@@ -54,7 +54,7 @@ OpenConnector 运行时 API 统一 envelope：`{"success":true,"message":"OK","d
 - `server/internal/integrations/openconnector`：业务 service —— 签名 state 连接握手、connectionRequest 轮询、`ListApps`/`ListTools`/`GetTool`/`ExecuteTool`/`ListConnections`/`Disconnect`/`ResolveAccount`、provider 缓存。测试：`service_test.go`（fake SDK）、`state_test.go`。
 - `server/internal/connectedapps`：网关第四路接入 —— `resolveAccount` / `toolSearch` / `toolGet` / `toolRun` / `knownToolkit` 增加 OpenConnector 分支；`appForTool` 兼容 `<service>.<name>` 点分 action id；`account` 增加 `openconnector` 标记（`touch` 空操作）。测试：`openconnector_test.go`。
 - `server/internal/handler` + `server/cmd/server/router.go`：`h.OpenConnector` 字段、`/api/integrations/openconnector/*`（connect/init、providers、connections、DELETE）与公开 callback 路由、配置键构造。
-- 前端（`packages/core` + `packages/views`）：`OpenConnectorProvider`/`OpenConnectorConnection` 类型 + `api.listOpenConnectorProviders`/`listOpenConnectorConnections`/`openConnectorConnectInit`/`deleteOpenConnectorConnection`；`@multica/core/openconnector` 查询钩子；`useOpenConnectorAvailable` 可用性门控；`OpenConnectorPanel`（连接列表 + 断开、provider 目录 + 连接），挂在 Settings → Apps 页 `in_use` tab。测试：`openconnector-panel.test.tsx`。
+- 前端（`packages/core` + `packages/views`）：`OpenConnectorProvider`/`OpenConnectorConnection` 类型 + `api.listOpenConnectorProviders`/`listOpenConnectorConnections`/`openConnectorConnectInit`/`deleteOpenConnectorConnection`；`@multica/core/openconnector` 查询钩子；`useOpenConnectorAvailable` 可用性门控；`OpenConnectorPanel`（连接列表 + 断开、provider 目录按 `category` 分组 + 分类筛选 + 搜索 + 截断上限 300），挂在 Settings → Apps 页 `in_use` tab。**api_key 型 provider 不提供直连按钮**（`connect_method: "key"`），改提示「到 OpenConnector 控制台连接」；仅 OAuth 型 provider 提供一键 connect。connect 失败经 `useAppConnectReturn` 消费 `openconnector_connect_failed` 回调码弹 toast。测试：`openconnector-panel.test.tsx`。
 
 ## 6. 已知限制与后续
 
@@ -64,3 +64,4 @@ OpenConnector 运行时 API 统一 envelope：`{"success":true,"message":"OK","d
 4. **单租户语义**：OpenConnector 连接归 admin 主账号，不按 multica 用户隔离；网关按 provider slug 解析账户（等价 team 账户）。
 5. **网关 `New` 仍要求 Composio 非空**：本轮 OpenConnector 作为并列通道在 Composio 存在时随网关一起 boot；「Composio 全关、仅 OpenConnector」需后续放宽 `New`（本轮不做，避免大改现有测试与 handler 拓扑）。
 6. **token 处理**：卡里提供的临时 `oct_` token 仅用于本地/测试环境自测，未写入代码/commit/PR 描述/任何落盘文件；开发完成后请 dolfly 删除。
+7. **api_key 型 provider 不在 multica 内直连**：OpenConnector 的 `/v1/connections/{service}/connect` 对 api_key 型 provider 返回 `400 unsupported_auth_type`（"This provider does not support OAuth"），无法经 OAuth 握手连接。前端按 `connect_method` 区分：api_key 型不展示 connect 按钮、提示到控制台连接（连上后 multica 实时读到），OAuth 型才发起 connect/init。connect/init 的客户端拒绝（如 `unsupported_auth_type`）由 handler 映射为 400 并带原文提示，不再吞成 502。

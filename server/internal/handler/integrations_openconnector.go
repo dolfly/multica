@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	openconnector "github.com/multica-ai/multica/server/internal/integrations/openconnector"
+	openconnectorsdk "github.com/multica-ai/multica/server/pkg/openconnector"
 )
 
 // OpenConnector integration handlers (DO-753). OpenConnector is single-tenant
@@ -66,6 +67,25 @@ func (h *Handler) OpenConnectorConnectInit(w http.ResponseWriter, r *http.Reques
 	}
 	redirectURL, err := h.OpenConnector.BeginConnect(r.Context(), req.Service, req.ReturnTo, req.Desktop)
 	if err != nil {
+		// Surface a client-side rejection (e.g. an api_key-only provider that
+		// cannot start an OAuth flow) as a 4xx with the connector's message
+		// instead of swallowing every failure into a 502.
+		if errors.Is(err, openconnector.ErrProviderNotSupported) {
+			writeError(w, http.StatusBadRequest, "provider not supported")
+			return
+		}
+		var apiErr *openconnectorsdk.APIError
+		if errors.As(err, &apiErr) {
+			status, msg := http.StatusBadRequest, apiErr.Message
+			if apiErr.HTTPStatus >= 500 {
+				status = http.StatusBadGateway
+			}
+			if msg == "" {
+				msg = "openconnector rejected the connect request"
+			}
+			writeError(w, status, msg)
+			return
+		}
 		writeError(w, http.StatusBadGateway, "failed to start openconnector connect")
 		return
 	}

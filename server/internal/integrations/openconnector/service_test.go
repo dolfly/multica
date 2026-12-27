@@ -2,6 +2,7 @@ package openconnector
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ type fakeSDK struct {
 	requests       map[string]sdk.ConnectionRequest
 	startedRequest *sdk.ConnectionRequestStart
 	startedInput   sdk.StartConnectionRequestInput
+	startErr       error
 	executed       []executeCall
 	disconnected   []string
 }
@@ -56,6 +58,9 @@ func (f *fakeSDK) ListConnections(ctx context.Context) ([]sdk.Connection, error)
 
 func (f *fakeSDK) StartConnectionRequest(ctx context.Context, in sdk.StartConnectionRequestInput) (*sdk.ConnectionRequestStart, error) {
 	f.startedInput = in
+	if f.startErr != nil {
+		return nil, f.startErr
+	}
 	f.startedRequest = &sdk.ConnectionRequestStart{
 		AuthorizationURL:    "https://github.com/login/oauth/authorize",
 		StateHandle:         "st-1",
@@ -149,6 +154,31 @@ func TestBeginConnectUnknownProvider(t *testing.T) {
 	svc := testService(t, &fakeSDK{})
 	if _, err := svc.BeginConnect(context.Background(), "   ", "", false); err != ErrProviderNotSupported {
 		t.Fatalf("expected ErrProviderNotSupported, got %v", err)
+	}
+}
+
+// TestBeginConnectPropagatesSDKError pins the contract the handler relies on:
+// a client-side rejection from OpenConnector (e.g. api_key-only provider →
+// `unsupported_auth_type`) must come back wrapped so errors.As finds the
+// *sdk.APIError and the handler can surface a 400 instead of a 502.
+func TestBeginConnectPropagatesSDKError(t *testing.T) {
+	startErr := &sdk.APIError{HTTPStatus: 400, Message: "This provider does not support OAuth", ErrorCode: "unsupported_auth_type"}
+	f := &fakeSDK{
+		providers: []sdk.Provider{{Service: "17track", DisplayName: "17TRACK"}},
+		startErr:  startErr,
+	}
+	svc := testService(t, f)
+
+	_, err := svc.BeginConnect(context.Background(), "17track", "", false)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	var apiErr *sdk.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("expected wrapped *sdk.APIError, got %v", err)
+	}
+	if apiErr.ErrorCode != "unsupported_auth_type" {
+		t.Fatalf("error code = %q", apiErr.ErrorCode)
 	}
 }
 

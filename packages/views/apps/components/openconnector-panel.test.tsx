@@ -26,8 +26,9 @@ function renderPanel() {
 
 beforeEach(() => {
   vi.mocked(api.listOpenConnectorProviders).mockResolvedValue([
-    { slug: "github", name: "GitHub", connectable: true, connect_method: "oauth" },
-    { slug: "airtable", name: "Airtable", connectable: true, connect_method: "oauth" },
+    { slug: "github", name: "GitHub", category: "Developer tools", connectable: true, connect_method: "oauth" },
+    { slug: "airtable", name: "Airtable", category: "Productivity", connectable: true, connect_method: "oauth" },
+    { slug: "openweather", name: "OpenWeather", category: "Data", connectable: true, connect_method: "key" },
   ]);
   vi.mocked(api.listOpenConnectorConnections).mockResolvedValue([
     { id: "conn-1", service: "notion", status: "active", display_name: "Notion" },
@@ -44,11 +45,23 @@ afterEach(() => {
 });
 
 describe("OpenConnectorPanel", () => {
-  it("lists connections and providers", async () => {
+  it("lists connections and providers grouped by category", async () => {
     renderPanel();
     await screen.findByText("Airtable");
     expect(screen.getByText("Notion")).toBeDefined();
     expect(screen.getByText("notion")).toBeDefined();
+    // Category group headers are rendered (the same string also appears as
+    // a <select> option, so query the heading role specifically).
+    expect(screen.getByRole("heading", { name: /Developer tools/ })).toBeDefined();
+    expect(screen.getByRole("heading", { name: /Productivity/ })).toBeDefined();
+  });
+
+  it("shows a console hint instead of a Connect button for api-key providers", async () => {
+    renderPanel();
+    await screen.findByText("OpenWeather");
+    expect(screen.getByText("Connect in the OpenConnector console")).toBeDefined();
+    // Only the two OAuth providers offer a one-click connect.
+    expect(screen.getAllByRole("button", { name: /^Connect$/ })).toHaveLength(2);
   });
 
   it("starts a connect flow and opens the authorization URL", async () => {
