@@ -8,23 +8,24 @@ import (
 )
 
 // Summary is the local counterpart of the Cloud workspace-subscription
-// summary. Field names match the frontend WorkspaceSubscriptionSummary shape
-// (packages/core/types/billing.ts) so the billing page renders self-hosted
-// subscription state without a client release.
+// summary. Field names match the frontend wire contract
+// WorkspaceSubscriptionSummarySchema (packages/core/api/schemas.ts), which
+// uses snake_case on the wire (Cloud's on-the-wire shape) and only maps to the
+// camelCase internal types in its transform step.
 type Summary struct {
-	StorageUpgrade    *StorageUpgrade  `json:"storageUpgrade,omitempty"`
+	StorageUpgrade    *StorageUpgrade  `json:"storage_upgrade,omitempty"`
 	Entitlement       Entitlement      `json:"entitlement"`
-	BillingInterval   *string          `json:"billingInterval"`
-	HumanMembers      int64            `json:"humanMembers"`
-	SeatCapacity      *SeatCapacity    `json:"seatCapacity"`
-	CancelAtPeriodEnd bool             `json:"cancelAtPeriodEnd"`
-	GraceUntil        *string          `json:"graceUntil"`
-	HasStripeCustomer bool             `json:"hasStripeCustomer"`
-	AvailableActions  AvailableActions `json:"availableActions"`
-	AutopilotAddon    any              `json:"autopilotAddon"`
+	BillingInterval   *string          `json:"billing_interval"`
+	HumanMembers      int64            `json:"human_members"`
+	SeatCapacity      *SeatCapacity    `json:"seat_capacity"`
+	CancelAtPeriodEnd bool             `json:"cancel_at_period_end"`
+	GraceUntil        *string          `json:"grace_until"`
+	HasStripeCustomer bool             `json:"has_stripe_customer"`
+	AvailableActions  AvailableActions `json:"available_actions"`
+	AutopilotAddon    any              `json:"autopilot_addon"`
 	Trial             *Trial           `json:"trial"`
-	PlanChange        any              `json:"planChange"`
-	ScheduledPlan     any              `json:"scheduledPlanChange"`
+	PlanChange        any              `json:"plan_change"`
+	ScheduledPlan     any              `json:"scheduled_plan_change"`
 }
 
 // StorageUpgrade is omitted for the self-hosted license model: there is no
@@ -32,40 +33,42 @@ type Summary struct {
 // a future management UI could populate it.
 type StorageUpgrade struct {
 	Seats         int    `json:"seats"`
-	ProBytes      int64  `json:"proBytes"`
-	BusinessBytes int64  `json:"businessBytes"`
-	ScaleBytes    *int64 `json:"scaleBytes,omitempty"`
-	TrialBytes    *int64 `json:"trialBytes"`
+	ProBytes      int64  `json:"pro_bytes"`
+	BusinessBytes int64  `json:"business_bytes"`
+	ScaleBytes    *int64 `json:"scale_bytes,omitempty"`
+	TrialBytes    *int64 `json:"trial_bytes"`
 }
 
-// Entitlement mirrors WorkspaceSubscriptionEntitlements.
+// Entitlement mirrors WorkspaceSubscriptionEntitlements on the wire.
 type Entitlement struct {
-	WorkspaceID       string              `json:"workspaceId"`
+	WorkspaceID       string              `json:"workspace_id"`
 	Plan              string              `json:"plan"`
 	Status            string              `json:"status"`
 	Seats             int32               `json:"seats"`
 	Limits            EntitlementLimitSet `json:"limits"`
-	CurrentPeriodEnd  *string             `json:"currentPeriodEnd"`
-	SnapshotExpiresAt *string             `json:"snapshotExpiresAt"`
+	CurrentPeriodEnd  *string             `json:"current_period_end"`
+	SnapshotExpiresAt *string             `json:"snapshot_expires_at"`
 	Version           int32               `json:"version"`
 }
 
-// Limit mirrors WorkspaceEntitlementLimit ({mode, limit}).
+// Limit mirrors WorkspaceEntitlementLimit ({mode, limit}). limit is omitted in
+// the unlimited branch so the schema's discriminated union sees only mode.
 type Limit struct {
 	Mode  string `json:"mode"`
-	Limit *int64 `json:"limit"`
+	Limit *int64 `json:"limit,omitempty"`
 }
 
 // EntitlementLimitSet mirrors the limits object of
-// WorkspaceSubscriptionEntitlements.
+// WorkspaceSubscriptionEntitlements on the wire.
 type EntitlementLimitSet struct {
-	AutopilotRuns        Limit  `json:"autopilotRuns"`
-	StorageBytes         *Limit `json:"storageBytes,omitempty"`
-	DashboardHistoryDays *Limit `json:"dashboardHistoryDays,omitempty"`
-	AppToolCalls         Limit  `json:"appToolCalls"`
+	AutopilotRuns        Limit  `json:"autopilot_runs"`
+	StorageBytes         *Limit `json:"storage_bytes,omitempty"`
+	DashboardHistoryDays *Limit `json:"dashboard_history_days,omitempty"`
+	AppToolCalls         Limit  `json:"app_tool_calls"`
 }
 
-// SeatCapacity mirrors WorkspaceSeatCapacity.
+// SeatCapacity mirrors WorkspaceSeatCapacity on the wire. active_purchase is
+// omitted (not null): the schema marks it optional rather than nullable.
 type SeatCapacity struct {
 	Purchased       int   `json:"purchased"`
 	Used            int   `json:"used"`
@@ -73,29 +76,29 @@ type SeatCapacity struct {
 	Available       int   `json:"available"`
 	Overcommitted   bool  `json:"overcommitted"`
 	Version         int64 `json:"version"`
-	PendingQuantity *int  `json:"pendingQuantity"`
-	ActivePurchase  any   `json:"activePurchase"`
+	PendingQuantity *int  `json:"pending_quantity"`
+	ActivePurchase  any   `json:"active_purchase,omitempty"`
 }
 
-// AvailableActions mirrors the summary's availableActions. Everything Stripe
+// AvailableActions mirrors the summary's available_actions. Everything Stripe
 // is false; the admin changes the plan through the management API instead.
 type AvailableActions struct {
 	Checkout                  bool `json:"checkout"`
 	Portal                    bool `json:"portal"`
-	PurchaseSeats             bool `json:"purchaseSeats"`
-	ChangePlan                bool `json:"changePlan"`
-	CheckPlanChange           bool `json:"checkPlanChange"`
-	CancelScheduledPlanChange bool `json:"cancelScheduledPlanChange"`
-	PurchaseAutopilotRuns     bool `json:"purchaseAutopilotRuns"`
-	StartTrial                bool `json:"startTrial"`
+	PurchaseSeats             bool `json:"purchase_seats"`
+	ChangePlan                bool `json:"change_plan"`
+	CheckPlanChange           bool `json:"check_plan_change"`
+	CancelScheduledPlanChange bool `json:"cancel_scheduled_plan_change"`
+	PurchaseAutopilotRuns     bool `json:"purchase_autopilot_runs"`
+	StartTrial                bool `json:"start_trial"`
 }
 
-// Trial mirrors WorkspaceTrial.
+// Trial mirrors WorkspaceTrial on the wire.
 type Trial struct {
 	Plan      string `json:"plan"`
 	State     string `json:"state"`
-	StartedAt string `json:"startedAt"`
-	EndsAt    string `json:"endsAt"`
+	StartedAt string `json:"started_at"`
+	EndsAt    string `json:"ends_at"`
 }
 
 func unlimited() Limit { return Limit{Mode: "unlimited"} }
