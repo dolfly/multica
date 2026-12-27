@@ -198,6 +198,54 @@ describe("BillingTab (self-hosted license management)", () => {
     expect(screen.getByLabelText("Purchased seats")).toBeDisabled();
   });
 
+  it("lets an admin change the plan and seats (TO, DO-757)", async () => {
+    enableSelfHosted();
+    mocks.memberRole = "admin";
+    const user = userEvent.setup();
+    renderWithI18n(<BillingTab />);
+
+    await screen.findByText("Plan & seats");
+    await user.click(screen.getByRole("combobox", { name: "Plan" }));
+    await user.click(await screen.findByRole("option", { name: "Pro" }));
+    const seats = screen.getByLabelText("Purchased seats");
+    await user.clear(seats);
+    await user.type(seats, "3");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(mocks.setLicense).toHaveBeenCalledWith({ plan: "pro", seats: 3 }),
+    );
+    await screen.findByText("Plan and seats updated.");
+  });
+
+  it("disables Save for empty or fractional seat counts (TO, DO-757)", async () => {
+    enableSelfHosted();
+    mocks.memberRole = "owner";
+    const user = userEvent.setup();
+    renderWithI18n(<BillingTab />);
+
+    await screen.findByText("Plan & seats");
+    await user.click(screen.getByRole("combobox", { name: "Plan" }));
+    await user.click(await screen.findByRole("option", { name: "Pro" }));
+
+    const seats = screen.getByLabelText("Purchased seats");
+    const save = screen.getByRole("button", { name: "Save" });
+
+    // Paid plan with an emptied input reads as 0 seats: below the minimum.
+    await user.clear(seats);
+    expect(save).toBeDisabled();
+
+    // Fractional seats are not a valid purchase quantity.
+    await user.type(seats, "1.5");
+    expect(save).toBeDisabled();
+
+    // A whole seat count re-enables the write.
+    await user.clear(seats);
+    await user.type(seats, "2");
+    expect(save).toBeEnabled();
+    expect(mocks.setLicense).not.toHaveBeenCalled();
+  });
+
   afterEach(() => {
     vi.clearAllMocks();
   });
