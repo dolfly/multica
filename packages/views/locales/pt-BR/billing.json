@@ -20,7 +20,8 @@
       "incomplete_expired": "Configuração expirada",
       "paused": "Pausada",
       "unpaid": "Não paga",
-      "unknown": "Status desconhecido"
+      "unknown": "Status desconhecido",
+      "expired": "Expirado"
     },
     "load_failed": {
       "title": "O faturamento está temporariamente indisponível",
@@ -166,16 +167,18 @@
       "portal_unavailable": "Nenhum Portal de faturamento do Stripe está disponível para este espaço de trabalho."
     },
     "license": {
-      "title": "Plano e assentos",
-      "description": "Defina o plano deste espaço e os assentos comprados. O plano gratuito registra zero assentos; um plano pago exige pelo menos um.",
-      "plan_label": "Plano",
-      "seats_label": "Assentos comprados",
-      "seats_hint": "Quantos assentos este espaço comprou. Membros além deste número não podem ser adicionados.",
-      "save": "Salvar",
-      "success": "Plano e assentos atualizados.",
-      "error_title": "Não foi possível atualizar o plano e os assentos",
+      "title": "Licença",
+      "description": "Aplique uma licença assinada para definir o plano e os assentos deste espaço.",
+      "label": "Licença",
+      "placeholder": "Cole a string da licença",
+      "hint": "O plano e os assentos vêm da licença. Aplicar uma nova licença substitui o plano e os assentos atuais.",
+      "applied": "Licença atual: {{id}}",
+      "expires": "Expira em {{date}}",
+      "save": "Aplicar",
+      "success": "Licença aplicada.",
+      "error_title": "Não foi possível aplicar a licença",
       "error_unreadable": "A resposta do servidor estava ilegível. O plano atual foi atualizado.",
-      "error_failed": "Não foi possível atualizar o plano e os assentos. Tente novamente em instantes."
+      "error_failed": "Não foi possível aplicar a licença. Tente novamente em instantes."
     },
     "limits": {
       "title": "Uso e limites",

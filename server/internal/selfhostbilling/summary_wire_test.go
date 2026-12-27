@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // TestSummaryWireShape locks the summary payload to the frontend wire contract
@@ -100,6 +103,43 @@ func TestSummaryWireShape(t *testing.T) {
 		if _, ok := aa[key]; !ok {
 			t.Errorf("missing available_actions.%s", key)
 		}
+	}
+}
+
+func TestSummaryLicenseWireShape(t *testing.T) {
+	ctx := context.Background()
+	id := ws("44444444-4444-4444-4444-444444444444")
+	store := newFakeStore()
+	sub := wsSub("pro", 3, 4)
+	sub.LicenseID = pgtype.Text{String: "lic-1", Valid: true}
+	sub.LicenseExpiresAt = pgtype.Timestamptz{Time: time.Now().Add(24 * time.Hour), Valid: true}
+	sub.LicenseNote = pgtype.Text{String: "order-1", Valid: true}
+	store.put(uuidToPG(id), sub)
+	store.putSlots(uuidToPG(id), 2, 1, 0)
+
+	got, err := New(store).Summary(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &root); err != nil {
+		t.Fatal(err)
+	}
+	var lic map[string]json.RawMessage
+	if err := json.Unmarshal(root["license"], &lic); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"id", "expires_at", "note"} {
+		if _, ok := lic[key]; !ok {
+			t.Errorf("missing license.%s", key)
+		}
+	}
+	if _, ok := lic["expiresAt"]; ok {
+		t.Error("unexpected license.expiresAt")
 	}
 }
 

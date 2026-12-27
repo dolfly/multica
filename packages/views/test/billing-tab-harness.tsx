@@ -104,6 +104,7 @@ const mocks = vi.hoisted(() => ({
     planChange: null as WorkspaceSubscriptionSummary["planChange"],
     scheduledPlanChange: null as WorkspaceSubscriptionSummary["scheduledPlanChange"],
     trial: null as WorkspaceSubscriptionSummary["trial"],
+    license: null as WorkspaceSubscriptionSummary["license"],
   } as WorkspaceSubscriptionSummary,
   usage: {
     action: "enforce" as "off" | "observe" | "enforce",
@@ -392,6 +393,7 @@ export function resetBillingTabTestState(): void {
     planChange: null,
     scheduledPlanChange: null,
     trial: null,
+    license: null,
   });
   Object.assign(mocks.usage, {
     action: "enforce",

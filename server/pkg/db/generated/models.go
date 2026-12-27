@@ -2874,4 +2874,7 @@ type WorkspaceSubscription struct {
 	CancelAtPeriodEnd   bool               `json:"cancel_at_period_end"`
 	CreatedAt           pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	LicenseID           pgtype.Text        `json:"license_id"`
+	LicenseExpiresAt    pgtype.Timestamptz `json:"license_expires_at"`
+	LicenseNote         pgtype.Text        `json:"license_note"`
 }

@@ -55,7 +55,6 @@ import { invitationListOptions } from "@multica/core/workspace/queries";
 import type {
   Invitation,
   PurchaseWorkspaceSeatsRequest,
-  SelfHostedWorkspacePlan,
   SetSelfHostedWorkspaceSubscriptionRequest,
   WorkspacePlanChangePreview,
   WorkspaceSeatPurchasePreview,
@@ -90,14 +89,8 @@ import {
 } from "@multica/ui/components/ui/dialog";
 import { Input } from "@multica/ui/components/ui/input";
 import { NumberFlow } from "@multica/ui/components/ui/number-flow";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@multica/ui/components/ui/select";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
+import { Textarea } from "@multica/ui/components/ui/textarea";
 import { useLocale, useT } from "../../i18n";
 import { useNavigation } from "../../navigation";
 import { openExternal } from "../../platform";
@@ -136,15 +129,6 @@ export { formatStripeMinorAmount } from "./billing-format";
 const CHECKOUT_SYNC_TIMEOUT_MS = 30_000;
 const HELD_CHECKOUT_POLL_TIMEOUT_MS = 2 * 60_000;
 const UPGRADE_SECTION_ANCHOR = "billing-upgrade";
-
-// The four plans the self-hosted license backend accepts, in display order.
-// `planLabel` renders each with its localized name.
-const LICENSE_PLAN_CHOICES: readonly SelfHostedWorkspacePlan[] = [
-  "free",
-  "pro",
-  "business",
-  "scale",
-];
 
 function latestHeldCheckoutAt(invites: HeldInvite[]): number | null {
   return invites.reduce<number | null>(
@@ -427,6 +411,9 @@ function BillingTabContent() {
     setActionError(null);
     setSeatPurchaseMessage(null);
     setComparePlansOpen(false);
+    setLicenseInput("");
+    setLicenseError(null);
+    setLicenseMessage(null);
   }, [wsId]);
 
   useEffect(() => {
@@ -598,32 +585,15 @@ function BillingTabContent() {
   const canManageLicense =
     daemonSetupTarget === "self_host" &&
     (currentRole === "owner" || currentRole === "admin");
-  const [licensePlan, setLicensePlan] = useState<string>("free");
-  const [licenseSeats, setLicenseSeats] = useState("0");
+  const [licenseInput, setLicenseInput] = useState("");
   const [licenseError, setLicenseError] = useState<string | null>(null);
   const [licenseMessage, setLicenseMessage] = useState<string | null>(null);
-  const isPaidLicensePlan =
-    licensePlan === "pro" || licensePlan === "business" || licensePlan === "scale";
-  const licenseSeatsValue = Number(licenseSeats);
-  const licenseSeatsInvalid =
-    !Number.isSafeInteger(licenseSeatsValue) ||
-    licenseSeatsValue < 0 ||
-    (isPaidLicensePlan && licenseSeatsValue < 1);
+  const licenseTrimmed = licenseInput.trim();
+  const licenseInvalid = licenseTrimmed === "";
+  // The applied license's identity/expiry/note, surfaced from the summary so
+  // the admin sees which license is active and when it expires.
+  const appliedLicense = summaryQuery.data?.license ?? null;
 
-  // Seed the form from the loaded summary once per workspace and subscription
-  // version, so a background refetch (window focus) does not clobber an edit
-  // in progress while a successful save's refreshed summary does.
-  const licenseInitKey = `${wsId}:${subscriptionVersion ?? "none"}`;
-  const licenseInitRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!canManageLicense || !summaryQuery.data) return;
-    if (licenseInitRef.current === licenseInitKey) return;
-    licenseInitRef.current = licenseInitKey;
-    setLicensePlan(summaryQuery.data.entitlement.plan);
-    setLicenseSeats(String(summaryQuery.data.entitlement.seats));
-    setLicenseError(null);
-    setLicenseMessage(null);
-  }, [canManageLicense, summaryQuery.data, licenseInitKey]);
   const canCheckScaleSavings =
     summaryQuery.data?.availableActions.changePlan === true &&
     (entitlements?.plan === "pro" || entitlements?.plan === "business");
@@ -1052,6 +1022,8 @@ function BillingTabContent() {
         return t(($) => $.workspace.status.incomplete_expired);
       case "paused":
         return t(($) => $.workspace.status.paused);
+      case "expired":
+        return t(($) => $.workspace.status.expired);
       case "unpaid":
         return t(($) => $.workspace.status.unpaid);
       default:
@@ -1493,13 +1465,12 @@ function BillingTabContent() {
   };
 
   const handleLicenseSave = async () => {
-    if (licenseSeatsInvalid) return;
+    if (licenseInvalid) return;
     setLicenseError(null);
     setLicenseMessage(null);
     try {
       const request: SetSelfHostedWorkspaceSubscriptionRequest = {
-        plan: licensePlan as SelfHostedWorkspacePlan,
-        seats: licenseSeatsValue,
+        license: licenseTrimmed,
       };
       const summary = await setLicenseMutation.mutateAsync(request);
       if (!summary) {
@@ -1507,6 +1478,7 @@ function BillingTabContent() {
         return;
       }
       setLicenseMessage(t(($) => $.workspace.license.success));
+      setLicenseInput("");
     } catch (error) {
       // The server's 400 messages are written for the user; fall back to a
       // localized sentence only when the error carries no readable message
@@ -2158,69 +2130,47 @@ function BillingTabContent() {
           description={t(($) => $.workspace.license.description)}
         >
           <div className="space-y-4 rounded-lg border border-surface-border p-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <label
-                  className="text-body font-medium"
-                  htmlFor="self-hosted-license-plan"
-                >
-                  {t(($) => $.workspace.license.plan_label)}
-                </label>
-                <Select
-                  items={LICENSE_PLAN_CHOICES.map((value) => ({
-                    value,
-                    label: planLabel(value),
-                  }))}
-                  value={licensePlan}
-                  onValueChange={(value) => {
-                    if (!value) return;
-                    setLicensePlan(value);
-                    setLicenseError(null);
-                    setLicenseMessage(null);
-                    if (value === "free") setLicenseSeats("0");
-                  }}
-                >
-                  <SelectTrigger
-                    id="self-hosted-license-plan"
-                    className="w-full"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {LICENSE_PLAN_CHOICES.map((value) => (
-                      <SelectItem key={value} value={value}>
-                        {planLabel(value)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <label
-                  className="text-body font-medium"
-                  htmlFor="self-hosted-license-seats"
-                >
-                  {t(($) => $.workspace.license.seats_label)}
-                </label>
-                <Input
-                  id="self-hosted-license-seats"
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  step={1}
-                  value={licenseSeats}
-                  disabled={licensePlan === "free" || setLicenseMutation.isPending}
-                  onChange={(event) => {
-                    setLicenseSeats(event.currentTarget.value);
-                    setLicenseError(null);
-                    setLicenseMessage(null);
-                  }}
-                />
-                <p className="text-caption leading-5 text-muted-foreground">
-                  {t(($) => $.workspace.license.seats_hint)}
-                </p>
-              </div>
+            <div className="space-y-2">
+              <label
+                className="text-body font-medium"
+                htmlFor="self-hosted-license"
+              >
+                {t(($) => $.workspace.license.label)}
+              </label>
+              <Textarea
+                id="self-hosted-license"
+                value={licenseInput}
+                disabled={setLicenseMutation.isPending}
+                placeholder={t(($) => $.workspace.license.placeholder)}
+                onChange={(event) => {
+                  setLicenseInput(event.currentTarget.value);
+                  setLicenseError(null);
+                  setLicenseMessage(null);
+                }}
+              />
+              <p className="text-caption leading-5 text-muted-foreground">
+                {t(($) => $.workspace.license.hint)}
+              </p>
             </div>
+            {appliedLicense ? (
+              <div className="space-y-1 rounded-md border bg-muted/20 px-3 py-2 text-caption text-muted-foreground">
+                <p>
+                  {t(($) => $.workspace.license.applied, {
+                    id: appliedLicense.id,
+                  })}
+                </p>
+                {appliedLicense.expiresAt ? (
+                  <p>
+                    {t(($) => $.workspace.license.expires, {
+                      date: formatDate(appliedLicense.expiresAt, locale),
+                    })}
+                  </p>
+                ) : null}
+                {appliedLicense.note ? (
+                  <p>{appliedLicense.note}</p>
+                ) : null}
+              </div>
+            ) : null}
             {licenseError ? (
               <Alert variant="destructive">
                 <AlertCircle />
@@ -2239,7 +2189,7 @@ function BillingTabContent() {
             <div className="flex items-center justify-end">
               <Button
                 type="button"
-                disabled={licenseSeatsInvalid || setLicenseMutation.isPending}
+                disabled={licenseInvalid || setLicenseMutation.isPending}
                 onClick={() => void handleLicenseSave()}
               >
                 {setLicenseMutation.isPending ? (

@@ -21,29 +21,28 @@ var _ seatcapacity.Executor = (*Service)(nil)
 // headcount, so there is nothing to recover.
 func (*Service) RecoveryAvailable() bool { return false }
 
-// capacity reads the workspace's seat facts. A paid plan is governed by
-// purchased seats; anything else is unmanaged, so the members gate (free plan)
-// or unlimited behavior applies.
+// capacity reads the workspace's seat facts. A seat-governed plan (Pro,
+// Business) is governed by purchased seats; Free is member-limited and Scale is
+// flat-rate unlimited, both unmanaged here.
 func (s *Service) capacity(ctx context.Context, workspaceID uuid.UUID) (seatcapacity.Decision, error) {
-	sub, _, err := s.subscription(ctx, workspaceID)
+	e, err := s.effectiveSubscription(ctx, workspaceID)
 	if err != nil {
 		return seatcapacity.Decision{}, err
 	}
-	p := plan(PlanName(sub.Plan))
-	if !p.paid() {
+	if !e.plan.SeatGoverned {
 		return seatcapacity.Decision{Managed: false, Allowed: true}, nil
 	}
 	slots, err := s.queries.CountWorkspaceMemberSlots(ctx, uuidToPG(workspaceID))
 	if err != nil {
 		return seatcapacity.Decision{}, err
 	}
-	seats := int(sub.PurchasedSeats)
+	seats := int(e.seats)
 	used := int(slots.Members + slots.PendingInvitations)
 	capacity := &seatcapacity.Capacity{
 		PurchasedSeats: seats,
 		UsedSeats:      int(slots.Members),
 		ReservedSeats:  int(slots.PendingInvitations),
-		Version:        int64(sub.SubscriptionVersion),
+		Version:        int64(e.version),
 	}
 	if used+1 > seats {
 		return seatcapacity.Decision{
@@ -70,19 +69,18 @@ func (s *Service) ClaimShareJoin(ctx context.Context, workspaceID, intentID uuid
 // reserved: converting a pending invitation into a member does not change the
 // headcount.
 func (s *Service) Consume(ctx context.Context, workspaceID, token uuid.UUID) (seatcapacity.Decision, error) {
-	sub, _, err := s.subscription(ctx, workspaceID)
+	e, err := s.effectiveSubscription(ctx, workspaceID)
 	if err != nil {
 		return seatcapacity.Decision{}, err
 	}
-	p := plan(PlanName(sub.Plan))
-	if !p.paid() {
+	if !e.plan.SeatGoverned {
 		return seatcapacity.Decision{Managed: false, Allowed: true}, nil
 	}
 	return seatcapacity.Decision{
 		Managed: true, Allowed: true,
 		Capacity: &seatcapacity.Capacity{
-			PurchasedSeats: int(sub.PurchasedSeats),
-			Version:        int64(sub.SubscriptionVersion),
+			PurchasedSeats: int(e.seats),
+			Version:        int64(e.version),
 		},
 	}, nil
 }

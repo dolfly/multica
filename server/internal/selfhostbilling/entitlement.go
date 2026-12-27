@@ -2,6 +2,7 @@ package selfhostbilling
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -32,13 +33,51 @@ func enforceDecision(limit int) entitlement.Decision {
 	}
 }
 
-// gateDecision derives one gate's effective instruction from a plan. Gates the
-// local backend does not enforce (autopilot_runs, app_tool_calls, api_requests)
-// are off, which is the historical self-hosted "unlimited" behavior.
-func gateDecision(p Plan, name entitlement.GateName) entitlement.Decision {
+// naturalMonth returns the UTC calendar-month window containing now, plus the
+// instant the budget resets (the next month start). Metered budgets
+// (autopilot_runs, app_tool_calls) are natural-month cycles locally, matching
+// the period the shared quota tables already key on.
+func naturalMonth(now time.Time) (start, end, reset time.Time) {
+	start = time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	end = start.AddDate(0, 1, 0)
+	return start, end, end
+}
+
+// meteredDecision builds an enforce decision for a per-seat monthly budget
+// with the natural-month window and a once-per-period rejection notice.
+func meteredDecision(perSeat *int, seats int32, now time.Time) entitlement.Decision {
+	if perSeat == nil {
+		return offDecision(entitlement.ReasonLocal)
+	}
+	limit := int(int64(seats) * int64(*perSeat))
+	start, end, reset := naturalMonth(now)
+	return entitlement.Decision{
+		Gate: entitlement.Gate{
+			Action:        entitlement.ActionEnforce,
+			Limit:         &limit,
+			PeriodStart:   &start,
+			PeriodEnd:     &end,
+			ResetAt:       &reset,
+			Notifications: &entitlement.NotificationPolicy{OnRejection: entitlement.NotificationFirstRejectionPerPeriod},
+		},
+		Reason: entitlement.ReasonLocal,
+	}
+}
+
+// gateDecision derives one gate's effective instruction from a plan, the
+// purchased seats, and the current instant (for natural-month budgets).
+// api_requests is a per-caller leaky-bucket rate (RATE_LIMIT_API_*), not a
+// plan-metered budget, so it stays off here.
+func gateDecision(p Plan, seats int32, now time.Time, name entitlement.GateName) entitlement.Decision {
 	switch name {
 	case entitlement.GateMembers:
-		if p.paid() {
+		if p.SeatGoverned {
+			// Members are capped by purchased seats via the seat-capacity
+			// executor, not by a member-limit gate.
+			return offDecision(entitlement.ReasonLocal)
+		}
+		if p.MemberLimit == nil {
+			// Scale: flat-rate, unlimited members.
 			return offDecision(entitlement.ReasonLocal)
 		}
 		return enforceDecision(*p.MemberLimit)
@@ -51,12 +90,19 @@ func gateDecision(p Plan, name entitlement.GateName) entitlement.Decision {
 		if p.StorageBytes == nil {
 			return offDecision(entitlement.ReasonLocal)
 		}
+		if p.PerSeatStorage {
+			return enforceDecision(int(int64(seats) * *p.StorageBytes))
+		}
 		return enforceDecision(int(*p.StorageBytes))
 	case entitlement.GateDashboardHistoryDays:
 		if p.DashboardHistoryDays == nil {
 			return offDecision(entitlement.ReasonLocal)
 		}
 		return enforceDecision(*p.DashboardHistoryDays)
+	case entitlement.GateAppToolCalls:
+		return meteredDecision(p.AppToolCallsPerSeat, seats, now)
+	case entitlement.GateAutopilotRuns:
+		return meteredDecision(p.AutopilotRunsPerSeat, seats, now)
 	default:
 		return offDecision(entitlement.ReasonLocal)
 	}
@@ -66,30 +112,29 @@ func gateDecision(p Plan, name entitlement.GateName) entitlement.Decision {
 // (ActionOff), matching the Cloud client's outage behavior: enforcement must
 // never block a self-hosted workspace on a storage error.
 func (s *Service) Gate(ctx context.Context, workspaceID uuid.UUID, name entitlement.GateName) entitlement.Decision {
-	sub, ok, err := s.subscription(ctx, workspaceID)
+	e, err := s.effectiveSubscription(ctx, workspaceID)
 	if err != nil {
 		return offDecision(entitlement.ReasonUnavailable)
 	}
-	d := gateDecision(plan(PlanName(sub.Plan)), name)
-	if ok {
-		d.SubscriptionVersion = int64(sub.SubscriptionVersion)
+	d := gateDecision(e.plan, e.seats, s.now(), name)
+	if e.ok {
+		d.SubscriptionVersion = int64(e.version)
 	}
 	return d
 }
 
 // Feature implements entitlement.FeatureProvider. A feature is enforced
-// (restricted) exactly when the plan does not include it.
+// (restricted) exactly when the effective plan does not include it.
 func (s *Service) Feature(ctx context.Context, workspaceID uuid.UUID, name entitlement.FeatureName) entitlement.FeatureDecision {
-	sub, ok, err := s.subscription(ctx, workspaceID)
+	e, err := s.effectiveSubscription(ctx, workspaceID)
 	if err != nil {
 		return entitlement.FeatureDecision{Action: entitlement.ActionOff, Reason: entitlement.ReasonUnavailable}
 	}
-	p := plan(PlanName(sub.Plan))
 	decision := entitlement.FeatureDecision{Action: entitlement.ActionOff, Reason: entitlement.ReasonLocal}
-	if ok {
-		decision.SubscriptionVersion = int64(sub.SubscriptionVersion)
+	if e.ok {
+		decision.SubscriptionVersion = int64(e.version)
 	}
-	for _, locked := range p.LockedFeatures {
+	for _, locked := range e.plan.LockedFeatures {
 		if locked == name {
 			decision.Action = entitlement.ActionEnforce
 			return decision

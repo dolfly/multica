@@ -26,6 +26,17 @@ type Summary struct {
 	Trial             *Trial           `json:"trial"`
 	PlanChange        any              `json:"plan_change"`
 	ScheduledPlan     any              `json:"scheduled_plan_change"`
+	// License carries the applied license's identity, expiry and note, so the
+	// admin can see which license is active and when it expires. Omitted when
+	// no license has been applied (legacy direct-plan rows, or never set).
+	License *LicenseInfo `json:"license,omitempty"`
+}
+
+// LicenseInfo is the admin-facing view of an applied license.
+type LicenseInfo struct {
+	ID        string  `json:"id"`
+	ExpiresAt *string `json:"expires_at,omitempty"`
+	Note      string  `json:"note,omitempty"`
 }
 
 // StorageUpgrade is omitted for the self-hosted license model: there is no
@@ -81,7 +92,7 @@ type SeatCapacity struct {
 }
 
 // AvailableActions mirrors the summary's available_actions. Everything Stripe
-// is false; the admin changes the plan through the management API instead.
+// is false; the admin applies a license instead.
 type AvailableActions struct {
 	Checkout                  bool `json:"checkout"`
 	Portal                    bool `json:"portal"`
@@ -106,9 +117,36 @@ func limited(v int64) Limit {
 	return Limit{Mode: "limited", Limit: &v}
 }
 
+// storageLimit resolves the effective storage allowance for a plan and its
+// purchased seats (per-seat for Pro/Business).
+func storageLimit(p Plan, seats int32) *Limit {
+	if p.StorageBytes == nil {
+		return &Limit{Mode: "unlimited"}
+	}
+	v := *p.StorageBytes
+	if p.PerSeatStorage {
+		v = int64(seats) * v
+	}
+	return &Limit{Mode: "limited", Limit: &v}
+}
+
+// meteredLimit resolves the effective monthly metered budget (app tool calls,
+// autopilot runs) for a plan and its purchased seats. Nil per-seat budget (Free
+// locks the feature, Scale has no local quota) reads as unlimited.
+func meteredLimit(perSeat *int, seats int32) Limit {
+	if perSeat == nil {
+		return unlimited()
+	}
+	return limited(int64(seats) * int64(*perSeat))
+}
+
 // Summary builds the local subscription summary for one workspace. It is
 // member-readable, like the Cloud endpoint it replaces.
 func (s *Service) Summary(ctx context.Context, workspaceID uuid.UUID) (Summary, error) {
+	e, err := s.effectiveSubscription(ctx, workspaceID)
+	if err != nil {
+		return Summary{}, err
+	}
 	sub, ok, err := s.subscription(ctx, workspaceID)
 	if err != nil {
 		return Summary{}, err
@@ -118,21 +156,20 @@ func (s *Service) Summary(ctx context.Context, workspaceID uuid.UUID) (Summary, 
 		return Summary{}, err
 	}
 
-	p := plan(PlanName(sub.Plan))
-	seats := int32(0)
-	version := int32(0)
-	if ok {
-		seats = sub.PurchasedSeats
-		version = sub.SubscriptionVersion
-	}
+	p := e.plan
+	seats := e.seats
+	version := e.version
 
-	// trialActive reports the informational trial window; enforcement follows
-	// Plan, but the summary reports the trial state the frontend renders.
+	// trialActive reports the legacy informational trial window; the license
+	// path clears it, but rows written before license mode may still carry one.
 	trialActive := ok && sub.TrialEndsAt.Valid && sub.TrialEndsAt.Time.After(s.now())
 	status := "inactive"
-	if trialActive {
+	switch {
+	case trialActive:
 		status = "trialing"
-	} else if p.paid() {
+	case e.expired:
+		status = "expired"
+	case p.paid():
 		status = "active"
 	}
 	if sub.CancelAtPeriodEnd {
@@ -146,8 +183,8 @@ func (s *Service) Summary(ctx context.Context, workspaceID uuid.UUID) (Summary, 
 			Status:      status,
 			Seats:       seats,
 			Limits: EntitlementLimitSet{
-				AutopilotRuns: unlimited(),
-				AppToolCalls:  unlimited(),
+				AutopilotRuns: meteredLimit(p.AutopilotRunsPerSeat, seats),
+				AppToolCalls:  meteredLimit(p.AppToolCallsPerSeat, seats),
 			},
 			Version: version,
 		},
@@ -156,12 +193,7 @@ func (s *Service) Summary(ctx context.Context, workspaceID uuid.UUID) (Summary, 
 		AvailableActions:  AvailableActions{},
 	}
 
-	if p.StorageBytes != nil {
-		v := *p.StorageBytes
-		summary.Entitlement.Limits.StorageBytes = &Limit{Mode: "limited", Limit: &v}
-	} else {
-		summary.Entitlement.Limits.StorageBytes = &Limit{Mode: "unlimited"}
-	}
+	summary.Entitlement.Limits.StorageBytes = storageLimit(p, seats)
 	if p.DashboardHistoryDays != nil {
 		v := int64(*p.DashboardHistoryDays)
 		summary.Entitlement.Limits.DashboardHistoryDays = &Limit{Mode: "limited", Limit: &v}
@@ -169,7 +201,7 @@ func (s *Service) Summary(ctx context.Context, workspaceID uuid.UUID) (Summary, 
 		summary.Entitlement.Limits.DashboardHistoryDays = &Limit{Mode: "unlimited"}
 	}
 
-	if p.paid() && ok {
+	if p.SeatGoverned && ok {
 		used := int(slots.Members)
 		reserved := int(slots.PendingInvitations)
 		purchased := int(seats)
@@ -185,6 +217,18 @@ func (s *Service) Summary(ctx context.Context, workspaceID uuid.UUID) (Summary, 
 			Overcommitted: used+reserved > purchased,
 			Version:       int64(version),
 		}
+	}
+
+	if ok && sub.LicenseID.Valid {
+		info := &LicenseInfo{ID: sub.LicenseID.String}
+		if sub.LicenseExpiresAt.Valid {
+			v := sub.LicenseExpiresAt.Time.UTC().Format(time.RFC3339)
+			info.ExpiresAt = &v
+		}
+		if sub.LicenseNote.Valid {
+			info.Note = sub.LicenseNote.String
+		}
+		summary.License = info
 	}
 
 	if ok && sub.TrialEndsAt.Valid {

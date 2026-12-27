@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -104,14 +106,49 @@ func TestServiceFeature(t *testing.T) {
 		}
 	})
 
-	t.Run("paid unlocks every feature", func(t *testing.T) {
+	t.Run("pro locks business features but keeps member-sharing and skill access", func(t *testing.T) {
 		store := newFakeStore()
 		store.put(uuidToPG(id), wsSub("pro", 4, 1))
 		s := New(store)
-		for _, f := range entitlement.Features() {
-			if got := s.Feature(ctx, id, f); got.Action != entitlement.ActionOff {
-				t.Errorf("paid %s = %s, want off", f, got.Action)
+		for _, f := range businessLockedFeatures() {
+			if got := s.Feature(ctx, id, f); got.Action != entitlement.ActionEnforce {
+				t.Errorf("pro %s = %s, want enforce", f, got.Action)
 			}
+		}
+		for _, f := range []entitlement.FeatureName{
+			entitlement.FeatureRuntimeMemberSharing,
+			entitlement.FeatureSkillAccessMembers,
+		} {
+			if got := s.Feature(ctx, id, f); got.Action != entitlement.ActionOff {
+				t.Errorf("pro %s = %s, want off", f, got.Action)
+			}
+		}
+	})
+
+	t.Run("business and scale unlock every feature", func(t *testing.T) {
+		for _, planName := range []string{"business", "scale"} {
+			store := newFakeStore()
+			store.put(uuidToPG(id), wsSub(planName, 4, 1))
+			s := New(store)
+			for _, f := range entitlement.Features() {
+				if got := s.Feature(ctx, id, f); got.Action != entitlement.ActionOff {
+					t.Errorf("%s %s = %s, want off", planName, f, got.Action)
+				}
+			}
+		}
+	})
+
+	t.Run("expired license downgrades features to free", func(t *testing.T) {
+		store := newFakeStore()
+		sub := wsSub("pro", 4, 1)
+		sub.LicenseExpiresAt = pgtype.Timestamptz{Time: time.Now().Add(-time.Hour), Valid: true}
+		store.put(uuidToPG(id), sub)
+		s := New(store)
+		if got := s.Feature(ctx, id, entitlement.FeaturePrivateProjects); got.Action != entitlement.ActionEnforce {
+			t.Fatalf("expired private_projects = %+v, want enforce (free)", got)
+		}
+		if got := s.Gate(ctx, id, entitlement.GateMembers); got.Gate.Action != entitlement.ActionEnforce || got.Gate.Limit == nil || *got.Gate.Limit != freeMemberLimit {
+			t.Fatalf("expired members gate = %+v, want enforce(%d)", got.Gate, freeMemberLimit)
 		}
 	})
 

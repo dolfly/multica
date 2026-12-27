@@ -1804,24 +1804,33 @@ describe("workspace subscription contract", () => {
         purchase_autopilot_runs: false,
         start_trial: false,
       },
+      license: {
+        id: "lic-1",
+        expires_at: "2030-02-01T00:00:00Z",
+        note: "order-1",
+      },
     });
     const client = new ApiClient("https://api.example.test");
     const summary = await client.setSelfHostedWorkspaceSubscription({
-      plan: "business",
-      seats: 12,
+      license: "MULTICA-LIC1.abc.def",
     });
 
     expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
       "https://api.example.test/api/cloud-subscriptions/license",
       expect.objectContaining({
         method: "PUT",
-        body: JSON.stringify({ plan: "business", seats: 12 }),
+        body: JSON.stringify({ license: "MULTICA-LIC1.abc.def" }),
       }),
     );
     expect(summary).not.toBeNull();
     expect(summary?.entitlement.plan).toBe("business");
     expect(summary?.entitlement.seats).toBe(12);
     expect(summary?.seatCapacity?.purchased).toBe(12);
+    expect(summary?.license).toEqual({
+      id: "lic-1",
+      expiresAt: "2030-02-01T00:00:00Z",
+      note: "order-1",
+    });
   });
 
   it("reads the storage limit when Cloud sends one, and nothing when it is missing or malformed (MUL-9489)", async () => {

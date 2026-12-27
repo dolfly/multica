@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/selfhostlicense"
 )
 
 func TestSetPlanValidation(t *testing.T) {
@@ -50,6 +52,17 @@ func TestSetPlanValidation(t *testing.T) {
 		}
 		if sub.PurchasedSeats != 0 {
 			t.Fatalf("free seats = %d, want 0", sub.PurchasedSeats)
+		}
+	})
+
+	t.Run("scale plan forces seats to zero", func(t *testing.T) {
+		store := newFakeStore()
+		sub, err := New(store).SetPlan(ctx, id, SetPlanParams{Plan: PlanScale, Seats: 9})
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+		if sub.PurchasedSeats != 0 {
+			t.Fatalf("scale seats = %d, want 0", sub.PurchasedSeats)
 		}
 	})
 
@@ -146,4 +159,195 @@ func TestSummary(t *testing.T) {
 			t.Fatalf("trial = %+v, want active", got.Trial)
 		}
 	})
+}
+
+func TestApplyLicense(t *testing.T) {
+	ctx := context.Background()
+	id := ws("44444444-4444-4444-4444-444444444444")
+	const token = "test-token"
+
+	issue := func(lic selfhostlicense.License) string {
+		t.Helper()
+		enc, err := selfhostlicense.Issue(selfhostlicense.Key(token), lic)
+		if err != nil {
+			t.Fatalf("issue: %v", err)
+		}
+		return enc
+	}
+
+	t.Run("not configured fails closed", func(t *testing.T) {
+		s := New(newFakeStore())
+		_, err := s.ApplyLicense(ctx, id, "anything")
+		if !errors.Is(err, ErrLicenseNotConfigured) {
+			t.Fatalf("err = %v, want ErrLicenseNotConfigured", err)
+		}
+	})
+
+	t.Run("applies a pro license and records metadata", func(t *testing.T) {
+		store := newFakeStore()
+		expires := time.Now().Add(24 * time.Hour).UTC()
+		enc := issue(selfhostlicense.License{
+			LicenseID: "lic-1", Plan: "pro", Seats: 5,
+			IssuedAt: time.Now().UTC(), ExpiresAt: &expires, Note: "order-1",
+		})
+		sub, err := New(store).WithLicenseToken(token).ApplyLicense(ctx, id, enc)
+		if err != nil {
+			t.Fatalf("ApplyLicense: %v", err)
+		}
+		if sub.Plan != "pro" || sub.PurchasedSeats != 5 {
+			t.Fatalf("sub = %+v, want pro/5", sub)
+		}
+		if sub.LicenseID.String != "lic-1" || sub.LicenseNote.String != "order-1" {
+			t.Fatalf("license metadata = %q/%q, want lic-1/order-1", sub.LicenseID.String, sub.LicenseNote.String)
+		}
+		if !sub.LicenseExpiresAt.Valid || !sub.LicenseExpiresAt.Time.Equal(expires) {
+			t.Fatalf("expires = %+v, want %v", sub.LicenseExpiresAt, expires)
+		}
+	})
+
+	t.Run("rejects an invalid license", func(t *testing.T) {
+		_, err := New(newFakeStore()).WithLicenseToken(token).ApplyLicense(ctx, id, "garbage")
+		if !errors.Is(err, ErrInvalidLicense) {
+			t.Fatalf("err = %v, want ErrInvalidLicense", err)
+		}
+	})
+
+	t.Run("rejects a license bound to another workspace", func(t *testing.T) {
+		enc := issue(selfhostlicense.License{
+			LicenseID: "lic-1", Plan: "pro", Seats: 1,
+			Workspace: "99999999-9999-9999-9999-999999999999",
+			IssuedAt:  time.Now().UTC(),
+		})
+		_, err := New(newFakeStore()).WithLicenseToken(token).ApplyLicense(ctx, id, enc)
+		if !errors.Is(err, ErrLicenseWrongWorkspace) {
+			t.Fatalf("err = %v, want ErrLicenseWrongWorkspace", err)
+		}
+	})
+
+	t.Run("rejects an already-expired license", func(t *testing.T) {
+		expired := time.Now().Add(-time.Hour).UTC()
+		enc := issue(selfhostlicense.License{
+			LicenseID: "lic-1", Plan: "pro", Seats: 1,
+			IssuedAt: time.Now().Add(-2 * time.Hour).UTC(), ExpiresAt: &expired,
+		})
+		_, err := New(newFakeStore()).WithLicenseToken(token).ApplyLicense(ctx, id, enc)
+		if !errors.Is(err, ErrLicenseExpired) {
+			t.Fatalf("err = %v, want ErrLicenseExpired", err)
+		}
+	})
+
+	t.Run("rejects a paid license with zero seats", func(t *testing.T) {
+		enc := issue(selfhostlicense.License{
+			LicenseID: "lic-1", Plan: "pro", Seats: 0,
+			IssuedAt: time.Now().UTC(),
+		})
+		_, err := New(newFakeStore()).WithLicenseToken(token).ApplyLicense(ctx, id, enc)
+		if !errors.Is(err, ErrPaidPlanRequiresSeats) {
+			t.Fatalf("err = %v, want ErrPaidPlanRequiresSeats", err)
+		}
+	})
+
+	t.Run("forces scale seats to zero", func(t *testing.T) {
+		enc := issue(selfhostlicense.License{
+			LicenseID: "lic-1", Plan: "scale", Seats: 7,
+			IssuedAt: time.Now().UTC(),
+		})
+		sub, err := New(newFakeStore()).WithLicenseToken(token).ApplyLicense(ctx, id, enc)
+		if err != nil {
+			t.Fatalf("ApplyLicense: %v", err)
+		}
+		if sub.PurchasedSeats != 0 {
+			t.Fatalf("scale seats = %d, want 0", sub.PurchasedSeats)
+		}
+	})
+}
+
+func TestSummaryExpiry(t *testing.T) {
+	ctx := context.Background()
+	id := ws("44444444-4444-4444-4444-444444444444")
+
+	t.Run("expired license reads as free with expired status", func(t *testing.T) {
+		store := newFakeStore()
+		sub := wsSub("pro", 5, 3)
+		sub.LicenseID = pgtype.Text{String: "lic-1", Valid: true}
+		sub.LicenseExpiresAt = pgtype.Timestamptz{Time: time.Now().Add(-time.Hour), Valid: true}
+		sub.LicenseNote = pgtype.Text{String: "order-1", Valid: true}
+		store.put(uuidToPG(id), sub)
+		store.putSlots(uuidToPG(id), 1, 0, 0)
+		got, err := New(store).Summary(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Entitlement.Plan != "free" || got.Entitlement.Status != "expired" {
+			t.Fatalf("entitlement = %+v, want free/expired", got.Entitlement)
+		}
+		if got.Entitlement.Seats != 0 {
+			t.Fatalf("seats = %d, want 0", got.Entitlement.Seats)
+		}
+		if got.SeatCapacity != nil {
+			t.Fatalf("expired seat capacity = %+v, want nil", got.SeatCapacity)
+		}
+		if got.License == nil || got.License.ID != "lic-1" || got.License.Note != "order-1" {
+			t.Fatalf("license = %+v, want lic-1/order-1", got.License)
+		}
+		if got.License.ExpiresAt == nil {
+			t.Fatal("license expiry must be reported")
+		}
+	})
+
+	t.Run("unexpired license reports its id and expiry", func(t *testing.T) {
+		store := newFakeStore()
+		sub := wsSub("pro", 5, 3)
+		sub.LicenseID = pgtype.Text{String: "lic-2", Valid: true}
+		sub.LicenseExpiresAt = pgtype.Timestamptz{Time: time.Now().Add(24 * time.Hour), Valid: true}
+		store.put(uuidToPG(id), sub)
+		store.putSlots(uuidToPG(id), 1, 0, 0)
+		got, err := New(store).Summary(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Entitlement.Status != "active" {
+			t.Fatalf("status = %s, want active", got.Entitlement.Status)
+		}
+		if got.License == nil || got.License.ID != "lic-2" || got.License.ExpiresAt == nil {
+			t.Fatalf("license = %+v, want lic-2 with expiry", got.License)
+		}
+	})
+}
+
+func TestSummaryMeteredLimits(t *testing.T) {
+	ctx := context.Background()
+	id := ws("44444444-4444-4444-4444-444444444444")
+
+	t.Run("pro reports per-seat monthly metered limits", func(t *testing.T) {
+		store := newFakeStore()
+		store.put(uuidToPG(id), wsSub("pro", 5, 2))
+		store.putSlots(uuidToPG(id), 1, 0, 0)
+		got, err := New(store).Summary(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertLimit(t, got.Entitlement.Limits.AppToolCalls, 5*proAppToolCallsPerSeat)
+		assertLimit(t, got.Entitlement.Limits.AutopilotRuns, 5*proAutopilotRunsPerSeat)
+	})
+
+	t.Run("scale metered limits stay unlimited", func(t *testing.T) {
+		store := newFakeStore()
+		store.put(uuidToPG(id), wsSub("scale", 0, 2))
+		store.putSlots(uuidToPG(id), 1, 0, 0)
+		got, err := New(store).Summary(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Entitlement.Limits.AppToolCalls.Mode != "unlimited" || got.Entitlement.Limits.AutopilotRuns.Mode != "unlimited" {
+			t.Fatalf("scale metered limits = %+v / %+v, want unlimited", got.Entitlement.Limits.AppToolCalls, got.Entitlement.Limits.AutopilotRuns)
+		}
+	})
+}
+
+func assertLimit(t *testing.T, l Limit, want int64) {
+	t.Helper()
+	if l.Mode != "limited" || l.Limit == nil || *l.Limit != want {
+		t.Fatalf("limit = %+v, want limited %d", l, want)
+	}
 }
