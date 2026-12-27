@@ -165,6 +165,18 @@
       "portal": "Facturation et factures",
       "portal_unavailable": "Aucun portail de facturation Stripe n'est disponible pour cet espace de travail."
     },
+    "license": {
+      "title": "Plan et sièges",
+      "description": "Définissez le plan de cet espace et les sièges achetés. Le plan gratuit enregistre zéro siège ; un plan payant en exige au moins un.",
+      "plan_label": "Plan",
+      "seats_label": "Sièges achetés",
+      "seats_hint": "Nombre de sièges achetés par cet espace. Impossible d'ajouter des membres au-delà de ce nombre.",
+      "save": "Enregistrer",
+      "success": "Plan et sièges mis à jour.",
+      "error_title": "Impossible de mettre à jour le plan et les sièges",
+      "error_unreadable": "La réponse du serveur était illisible. Le plan actuel a été actualisé.",
+      "error_failed": "Impossible de mettre à jour le plan et les sièges. Réessayez dans un instant."
+    },
     "limits": {
       "title": "Consommation et limites",
       "autopilots": "Exécutions d'automatisation",

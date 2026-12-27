@@ -165,6 +165,18 @@
       "portal": "Billing & invoices",
       "portal_unavailable": "No Stripe Billing Portal is available for this workspace."
     },
+    "license": {
+      "title": "Plan & seats",
+      "description": "Set this workspace's plan and purchased seats. The free plan records zero seats; a paid plan requires at least one.",
+      "plan_label": "Plan",
+      "seats_label": "Purchased seats",
+      "seats_hint": "How many seats this workspace has bought. Members beyond this count cannot be added.",
+      "save": "Save",
+      "success": "Plan and seats updated.",
+      "error_title": "Couldn't update plan and seats",
+      "error_unreadable": "The server response was unreadable. The current plan has been refreshed.",
+      "error_failed": "Couldn't update the plan and seats. Retry in a moment."
+    },
     "limits": {
       "title": "Usage and limits",
       "autopilots": "Autopilot runs",

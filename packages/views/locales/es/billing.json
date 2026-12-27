@@ -165,6 +165,18 @@
       "portal": "Facturación y facturas",
       "portal_unavailable": "No hay ningún portal de facturación de Stripe disponible para este espacio de trabajo."
     },
+    "license": {
+      "title": "Plan y asientos",
+      "description": "Establece el plan de este espacio y los asientos comprados. El plan gratuito registra cero asientos; un plan de pago requiere al menos uno.",
+      "plan_label": "Plan",
+      "seats_label": "Asientos comprados",
+      "seats_hint": "Cuántos asientos ha comprado este espacio. No se pueden añadir miembros por encima de esta cifra.",
+      "save": "Guardar",
+      "success": "Plan y asientos actualizados.",
+      "error_title": "No se pudo actualizar el plan y los asientos",
+      "error_unreadable": "La respuesta del servidor no se pudo leer. Se ha actualizado el plan actual.",
+      "error_failed": "No se pudo actualizar el plan y los asientos. Inténtalo de nuevo en un momento."
+    },
     "limits": {
       "title": "Uso y límites",
       "autopilots": "Ejecuciones de automatización",

@@ -1777,6 +1777,53 @@ describe("workspace subscription contract", () => {
     expect(summary?.trial).toBeNull();
   });
 
+  it("sets the self-hosted license and reads back the refreshed summary", async () => {
+    stubFetchJson({
+      entitlement: { ...entitlement, plan: "business", seats: 12, version: 8 },
+      billing_interval: null,
+      human_members: 12,
+      seat_capacity: {
+        purchased: 12,
+        used: 12,
+        reserved: 0,
+        available: 0,
+        overcommitted: false,
+        version: 8,
+        pending_quantity: null,
+      },
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: false,
+      available_actions: {
+        checkout: false,
+        portal: false,
+        purchase_seats: false,
+        change_plan: false,
+        check_plan_change: false,
+        cancel_scheduled_plan_change: false,
+        purchase_autopilot_runs: false,
+        start_trial: false,
+      },
+    });
+    const client = new ApiClient("https://api.example.test");
+    const summary = await client.setSelfHostedWorkspaceSubscription({
+      plan: "business",
+      seats: 12,
+    });
+
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/license",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ plan: "business", seats: 12 }),
+      }),
+    );
+    expect(summary).not.toBeNull();
+    expect(summary?.entitlement.plan).toBe("business");
+    expect(summary?.entitlement.seats).toBe(12);
+    expect(summary?.seatCapacity?.purchased).toBe(12);
+  });
+
   it("reads the storage limit when Cloud sends one, and nothing when it is missing or malformed (MUL-9489)", async () => {
     const client = new ApiClient("https://api.example.test");
     const read = async (storage: unknown) => {

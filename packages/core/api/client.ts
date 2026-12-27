@@ -362,6 +362,7 @@ import type {
   WorkspacePlanChangePreview,
   ChangeWorkspacePlanRequest,
   ChangeWorkspacePlanResponse,
+  SetSelfHostedWorkspaceSubscriptionRequest,
   CreateWorkspaceSubscriptionPortalResponse,
   SourceContextPreview,
   CreateCommentSubIssueManualRequest,
@@ -3469,6 +3470,27 @@ export class ApiClient {
       WorkspaceSubscriptionSummarySchema,
       null,
       { endpoint: "GET /api/cloud-subscriptions/summary" },
+    );
+  }
+
+  // Self-hosted license backend (DO-755): an admin records the workspace's
+  // plan and purchased seats; the server answers with the refreshed summary.
+  // Owner/admin only (the server re-checks the role), and 404 when a Cloud URL
+  // is configured, so the caller must only offer it in self-hosted mode.
+  async setSelfHostedWorkspaceSubscription(
+    data: SetSelfHostedWorkspaceSubscriptionRequest,
+  ): Promise<WorkspaceSubscriptionSummary | null> {
+    const res = await this.fetchRaw("/api/cloud-subscriptions/license", {
+      method: "PUT",
+      body: JSON.stringify({ plan: data.plan, seats: data.seats }),
+      extraHeaders: { "Content-Type": "application/json" },
+    });
+    const raw = (await res.json()) as unknown;
+    return parseWithFallback<WorkspaceSubscriptionSummary | null>(
+      raw,
+      WorkspaceSubscriptionSummarySchema,
+      null,
+      { endpoint: "PUT /api/cloud-subscriptions/license" },
     );
   }
 

@@ -165,6 +165,18 @@
       "portal": "Cobrança e faturas",
       "portal_unavailable": "Nenhum Portal de faturamento do Stripe está disponível para este espaço de trabalho."
     },
+    "license": {
+      "title": "Plano e assentos",
+      "description": "Defina o plano deste espaço e os assentos comprados. O plano gratuito registra zero assentos; um plano pago exige pelo menos um.",
+      "plan_label": "Plano",
+      "seats_label": "Assentos comprados",
+      "seats_hint": "Quantos assentos este espaço comprou. Membros além deste número não podem ser adicionados.",
+      "save": "Salvar",
+      "success": "Plano e assentos atualizados.",
+      "error_title": "Não foi possível atualizar o plano e os assentos",
+      "error_unreadable": "A resposta do servidor estava ilegível. O plano atual foi atualizado.",
+      "error_failed": "Não foi possível atualizar o plano e os assentos. Tente novamente em instantes."
+    },
     "limits": {
       "title": "Uso e limites",
       "autopilots": "Execuções de automação",

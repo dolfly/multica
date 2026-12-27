@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   checkPlanChange: (vi.fn() as Mock),
   keepCurrentPlan: (vi.fn() as Mock),
   startTrial: (vi.fn() as Mock),
+  setLicense: (vi.fn() as Mock),
+  licensePending: false,
   capturePricingViewed: (vi.fn() as Mock),
   changePlanPending: false,
   refetch: (vi.fn() as Mock),
@@ -166,6 +168,10 @@ vi.mock("@multica/core/billing", async (importOriginal) => ({
   useStartWorkspaceTrial: () => ({
     mutateAsync: mocks.startTrial,
     isPending: false,
+  }),
+  useSetSelfHostedWorkspaceSubscription: () => ({
+    mutateAsync: mocks.setLicense,
+    isPending: mocks.licensePending,
   }),
   capturePricingViewed: (...args: unknown[]) => mocks.capturePricingViewed(...args),
 }));
@@ -515,7 +521,12 @@ export function resetBillingTabTestState(): void {
     prorationAmount: 3000,
     invoiceNow: true,
   });
+  mocks.setLicense.mockResolvedValue(mocks.summary);
+  mocks.licensePending = false;
   configStore.getState().setFeatureFlags({
     [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true,
   });
+  // Billing-tab tests default to the managed-cloud setup target so the
+  // self-hosted license entry stays hidden unless a test opts in.
+  configStore.getState().setDaemonConfig({ daemonSetupTarget: "unknown" });
 }
