@@ -55,9 +55,17 @@ entitlement/seat-capacity/summary 每次读本地行即时计算，无需后台�
 | Business 访客 | ≤ 50 | `businessGuestLimit` |
 | Business/Scale 统计 | 365 天 | `paidDashboardHistoryDays` |
 | Scale 成员 | 不数人头 | `SeatGoverned=false`，成员/存储均 unlimited |
-| 计量类（自动化/应用调用） | 保持 unlimited | 无计量后端 |
+| app_tool_calls | Pro seats×500/月、Business seats×1,500/月，自然月 enforce | `AppToolCallsPerSeat` + 自然月周期 |
+| autopilot_runs | Pro seats×1,000/月、Business seats×3,000/月，自然月 enforce | `AutopilotRunsPerSeat` + 自然月周期 |
+| api_requests | 不纳入（小时级漏桶，`RATE_LIMIT_API_*`） | 保持 off |
 
 付费功能锁定：free 锁全部 7 项；pro 锁 Business 级 5 项（private_projects / guests / agent_invocation_members / team_app_accounts / secret_scanning），`runtime_member_sharing` 与 `skill_access_members` 上游归属未明确，保持付费全解锁（不回退功能）；business/scale 全解锁。
+
+### 4.1 计量（app_tool_calls / autopilot_runs）
+
+- 复用本地既有计数链路（`service/app_tool_call_quota.go`、`service/autopilot_quota.go` + 对应配额表），零新表、零新计数代码：`selfhostbilling.Gate` 补策略来源即可。
+- `Gate` 返回 enforce + limit（seats × 单价）+ 自然月周期（`PeriodStart`=本月 1 日、`PeriodEnd`/`ResetAt`=次月 1 日）+ `first_rejection_per_period` 拒收通知，准入代码无需改动。
+- Free：两项 off（功能已锁定）；Scale：无本地共享池来源，保持 unlimited（后续需额度可 license v2 加可选字段）；`api_requests` 非套餐计量，保持环境变量。
 
 ## 5. 前端
 
@@ -70,7 +78,7 @@ entitlement/seat-capacity/summary 每次读本地行即时计算，无需后台�
 - 新增 `server/internal/selfhostlicense/`（license 编解码）+ 测试。
 - 新增 `server/migrations/900003_workspace_subscription_license.{up,down}.sql`（license_id / license_expires_at / license_note）。
 - `server/pkg/db/queries/workspace_subscription.sql` + sqlc 生成代码。
-- `server/internal/selfhostbilling/`：plans.go（对齐）、service.go（ApplyLicense + effectiveSubscription）、entitlement.go（per-seat 存储 + scale 非席位 + 功能锁）、seatcapacity.go、summary.go（expired + license 字段）。
+- `server/internal/selfhostbilling/`：plans.go（对齐 + 计量单价）、service.go（ApplyLicense + effectiveSubscription）、entitlement.go（per-seat 存储 + 计量自然月 + scale 非席位 + 功能锁）、seatcapacity.go、summary.go（expired + license 字段 + 计量限额）。
 - `server/internal/handler/self_host_billing.go`：license 输入 + 错误映射；`cmd/server/router.go` 接入 `MULTICA_LICENSE_TOKEN`。
 - 前端 `packages/core/{types,api}`、`packages/views/settings/components/billing-tab.tsx`、9 个 locale、`.env.example`、`docker-compose.selfhost.yml`。
 

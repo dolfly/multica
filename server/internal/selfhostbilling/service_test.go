@@ -314,3 +314,40 @@ func TestSummaryExpiry(t *testing.T) {
 		}
 	})
 }
+
+func TestSummaryMeteredLimits(t *testing.T) {
+	ctx := context.Background()
+	id := ws("44444444-4444-4444-4444-444444444444")
+
+	t.Run("pro reports per-seat monthly metered limits", func(t *testing.T) {
+		store := newFakeStore()
+		store.put(uuidToPG(id), wsSub("pro", 5, 2))
+		store.putSlots(uuidToPG(id), 1, 0, 0)
+		got, err := New(store).Summary(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertLimit(t, got.Entitlement.Limits.AppToolCalls, 5*proAppToolCallsPerSeat)
+		assertLimit(t, got.Entitlement.Limits.AutopilotRuns, 5*proAutopilotRunsPerSeat)
+	})
+
+	t.Run("scale metered limits stay unlimited", func(t *testing.T) {
+		store := newFakeStore()
+		store.put(uuidToPG(id), wsSub("scale", 0, 2))
+		store.putSlots(uuidToPG(id), 1, 0, 0)
+		got, err := New(store).Summary(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Entitlement.Limits.AppToolCalls.Mode != "unlimited" || got.Entitlement.Limits.AutopilotRuns.Mode != "unlimited" {
+			t.Fatalf("scale metered limits = %+v / %+v, want unlimited", got.Entitlement.Limits.AppToolCalls, got.Entitlement.Limits.AutopilotRuns)
+		}
+	})
+}
+
+func assertLimit(t *testing.T, l Limit, want int64) {
+	t.Helper()
+	if l.Mode != "limited" || l.Limit == nil || *l.Limit != want {
+		t.Fatalf("limit = %+v, want limited %d", l, want)
+	}
+}

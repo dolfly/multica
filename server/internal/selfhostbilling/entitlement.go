@@ -2,6 +2,7 @@ package selfhostbilling
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -32,11 +33,42 @@ func enforceDecision(limit int) entitlement.Decision {
 	}
 }
 
-// gateDecision derives one gate's effective instruction from a plan and the
-// purchased seats. Gates the local backend does not enforce (autopilot_runs,
-// app_tool_calls, api_requests) are off, which is the historical self-hosted
-// "unlimited" behavior.
-func gateDecision(p Plan, seats int32, name entitlement.GateName) entitlement.Decision {
+// naturalMonth returns the UTC calendar-month window containing now, plus the
+// instant the budget resets (the next month start). Metered budgets
+// (autopilot_runs, app_tool_calls) are natural-month cycles locally, matching
+// the period the shared quota tables already key on.
+func naturalMonth(now time.Time) (start, end, reset time.Time) {
+	start = time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	end = start.AddDate(0, 1, 0)
+	return start, end, end
+}
+
+// meteredDecision builds an enforce decision for a per-seat monthly budget
+// with the natural-month window and a once-per-period rejection notice.
+func meteredDecision(perSeat *int, seats int32, now time.Time) entitlement.Decision {
+	if perSeat == nil {
+		return offDecision(entitlement.ReasonLocal)
+	}
+	limit := int(int64(seats) * int64(*perSeat))
+	start, end, reset := naturalMonth(now)
+	return entitlement.Decision{
+		Gate: entitlement.Gate{
+			Action:        entitlement.ActionEnforce,
+			Limit:         &limit,
+			PeriodStart:   &start,
+			PeriodEnd:     &end,
+			ResetAt:       &reset,
+			Notifications: &entitlement.NotificationPolicy{OnRejection: entitlement.NotificationFirstRejectionPerPeriod},
+		},
+		Reason: entitlement.ReasonLocal,
+	}
+}
+
+// gateDecision derives one gate's effective instruction from a plan, the
+// purchased seats, and the current instant (for natural-month budgets).
+// api_requests is a per-caller leaky-bucket rate (RATE_LIMIT_API_*), not a
+// plan-metered budget, so it stays off here.
+func gateDecision(p Plan, seats int32, now time.Time, name entitlement.GateName) entitlement.Decision {
 	switch name {
 	case entitlement.GateMembers:
 		if p.SeatGoverned {
@@ -67,6 +99,10 @@ func gateDecision(p Plan, seats int32, name entitlement.GateName) entitlement.De
 			return offDecision(entitlement.ReasonLocal)
 		}
 		return enforceDecision(*p.DashboardHistoryDays)
+	case entitlement.GateAppToolCalls:
+		return meteredDecision(p.AppToolCallsPerSeat, seats, now)
+	case entitlement.GateAutopilotRuns:
+		return meteredDecision(p.AutopilotRunsPerSeat, seats, now)
 	default:
 		return offDecision(entitlement.ReasonLocal)
 	}
@@ -80,7 +116,7 @@ func (s *Service) Gate(ctx context.Context, workspaceID uuid.UUID, name entitlem
 	if err != nil {
 		return offDecision(entitlement.ReasonUnavailable)
 	}
-	d := gateDecision(e.plan, e.seats, name)
+	d := gateDecision(e.plan, e.seats, s.now(), name)
 	if e.ok {
 		d.SubscriptionVersion = int64(e.version)
 	}

@@ -130,6 +130,16 @@ func storageLimit(p Plan, seats int32) *Limit {
 	return &Limit{Mode: "limited", Limit: &v}
 }
 
+// meteredLimit resolves the effective monthly metered budget (app tool calls,
+// autopilot runs) for a plan and its purchased seats. Nil per-seat budget (Free
+// locks the feature, Scale has no local quota) reads as unlimited.
+func meteredLimit(perSeat *int, seats int32) Limit {
+	if perSeat == nil {
+		return unlimited()
+	}
+	return limited(int64(seats) * int64(*perSeat))
+}
+
 // Summary builds the local subscription summary for one workspace. It is
 // member-readable, like the Cloud endpoint it replaces.
 func (s *Service) Summary(ctx context.Context, workspaceID uuid.UUID) (Summary, error) {
@@ -173,8 +183,8 @@ func (s *Service) Summary(ctx context.Context, workspaceID uuid.UUID) (Summary, 
 			Status:      status,
 			Seats:       seats,
 			Limits: EntitlementLimitSet{
-				AutopilotRuns: unlimited(),
-				AppToolCalls:  unlimited(),
+				AutopilotRuns: meteredLimit(p.AutopilotRunsPerSeat, seats),
+				AppToolCalls:  meteredLimit(p.AppToolCallsPerSeat, seats),
 			},
 			Version: version,
 		},

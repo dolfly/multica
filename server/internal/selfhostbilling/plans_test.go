@@ -2,6 +2,7 @@ package selfhostbilling
 
 import (
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/entitlement"
 )
@@ -116,6 +117,7 @@ func TestPlanNameValid(t *testing.T) {
 }
 
 func TestGateDecision(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name   string
 		p      Plan
@@ -137,14 +139,19 @@ func TestGateDecision(t *testing.T) {
 		{"free dashboard limited", plan(PlanFree), 0, entitlement.GateDashboardHistoryDays, entitlement.ActionEnforce, intPtr(freeDashboardHistoryDays)},
 		{"pro dashboard limited to 90", plan(PlanPro), 1, entitlement.GateDashboardHistoryDays, entitlement.ActionEnforce, intPtr(proDashboardHistoryDays)},
 		{"business dashboard limited to max", plan(PlanBusiness), 1, entitlement.GateDashboardHistoryDays, entitlement.ActionEnforce, intPtr(paidDashboardHistoryDays)},
-		{"autopilot runs never enforced", plan(PlanFree), 0, entitlement.GateAutopilotRuns, entitlement.ActionOff, nil},
-		{"autopilot runs never enforced on paid", plan(PlanScale), 0, entitlement.GateAutopilotRuns, entitlement.ActionOff, nil},
-		{"api requests never enforced", plan(PlanFree), 0, entitlement.GateAPIRequests, entitlement.ActionOff, nil},
-		{"app tool calls never enforced", plan(PlanPro), 1, entitlement.GateAppToolCalls, entitlement.ActionOff, nil},
+		{"pro app tool calls per seat", plan(PlanPro), 5, entitlement.GateAppToolCalls, entitlement.ActionEnforce, intPtr(5 * proAppToolCallsPerSeat)},
+		{"business app tool calls per seat", plan(PlanBusiness), 2, entitlement.GateAppToolCalls, entitlement.ActionEnforce, intPtr(2 * businessAppToolCallsPerSeat)},
+		{"pro autopilot runs per seat", plan(PlanPro), 5, entitlement.GateAutopilotRuns, entitlement.ActionEnforce, intPtr(5 * proAutopilotRunsPerSeat)},
+		{"business autopilot runs per seat", plan(PlanBusiness), 2, entitlement.GateAutopilotRuns, entitlement.ActionEnforce, intPtr(2 * businessAutopilotRunsPerSeat)},
+		{"free autopilot runs off", plan(PlanFree), 0, entitlement.GateAutopilotRuns, entitlement.ActionOff, nil},
+		{"scale autopilot runs off", plan(PlanScale), 0, entitlement.GateAutopilotRuns, entitlement.ActionOff, nil},
+		{"free app tool calls off", plan(PlanFree), 0, entitlement.GateAppToolCalls, entitlement.ActionOff, nil},
+		{"scale app tool calls off", plan(PlanScale), 0, entitlement.GateAppToolCalls, entitlement.ActionOff, nil},
+		{"api requests never enforced", plan(PlanPro), 1, entitlement.GateAPIRequests, entitlement.ActionOff, nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := gateDecision(tc.p, tc.seats, tc.gate)
+			got := gateDecision(tc.p, tc.seats, now, tc.gate)
 			if got.Gate.Action != tc.action {
 				t.Fatalf("action = %s, want %s", got.Gate.Action, tc.action)
 			}
@@ -158,6 +165,26 @@ func TestGateDecision(t *testing.T) {
 				t.Fatalf("limit = %v, want %d", got.Gate.Limit, *tc.limit)
 			}
 		})
+	}
+}
+
+func TestMeteredGatePeriod(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	d := gateDecision(plan(PlanPro), 3, now, entitlement.GateAutopilotRuns)
+	if d.Gate.Action != entitlement.ActionEnforce {
+		t.Fatalf("action = %s, want enforce", d.Gate.Action)
+	}
+	if d.Gate.PeriodStart == nil || d.Gate.PeriodEnd == nil || d.Gate.ResetAt == nil {
+		t.Fatalf("metered gate must carry a period, got %+v", d.Gate)
+	}
+	wantStart := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	wantEnd := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	if !d.Gate.PeriodStart.Equal(wantStart) || !d.Gate.PeriodEnd.Equal(wantEnd) || !d.Gate.ResetAt.Equal(wantEnd) {
+		t.Fatalf("period = %v..%v reset %v, want %v..%v reset %v",
+			d.Gate.PeriodStart, d.Gate.PeriodEnd, d.Gate.ResetAt, wantStart, wantEnd, wantEnd)
+	}
+	if d.Gate.Notifications == nil || d.Gate.Notifications.OnRejection != entitlement.NotificationFirstRejectionPerPeriod {
+		t.Fatalf("notifications = %+v, want first_rejection_per_period", d.Gate.Notifications)
 	}
 }
 

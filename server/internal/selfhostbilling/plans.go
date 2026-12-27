@@ -55,6 +55,13 @@ const (
 	freeDashboardHistoryDays = 30
 	proDashboardHistoryDays  = 90
 	paidDashboardHistoryDays = entitlement.MaxDashboardHistoryDays // 365
+
+	// Monthly metered budgets per purchased seat (natural month, DO-757). Free
+	// locks the features and Scale has no local quota source, so both are off.
+	proAppToolCallsPerSeat       = 500
+	businessAppToolCallsPerSeat  = 1500
+	proAutopilotRunsPerSeat      = 1000
+	businessAutopilotRunsPerSeat = 3000
 )
 
 // Plan is the enforcement profile of one self-hosted plan.
@@ -75,6 +82,13 @@ type Plan struct {
 	// DashboardHistoryDays caps the dashboard history range in days. Nil means
 	// the request maximum applies.
 	DashboardHistoryDays *int
+	// AppToolCallsPerSeat is the monthly app-tool-call budget per purchased
+	// seat. Nil means the gate is off (Free locks the feature; Scale has no
+	// local quota source).
+	AppToolCallsPerSeat *int
+	// AutopilotRunsPerSeat is the monthly autopilot-run budget per purchased
+	// seat. Nil means the gate is off.
+	AutopilotRunsPerSeat *int
 	// LockedFeatures lists the paid features the plan does not include.
 	LockedFeatures []entitlement.FeatureName
 	// SeatGoverned reports whether the plan caps members by purchased seats.
@@ -115,6 +129,8 @@ func plan(name PlanName) Plan {
 			Name: PlanPro, SeatGoverned: true,
 			GuestLimit: nil, StorageBytes: int64Ptr(proStorageBytesPerSeat), PerSeatStorage: true,
 			DashboardHistoryDays: intPtr(proDashboardHistoryDays),
+			AppToolCallsPerSeat:  intPtr(proAppToolCallsPerSeat),
+			AutopilotRunsPerSeat: intPtr(proAutopilotRunsPerSeat),
 			LockedFeatures:       businessLockedFeatures(),
 		}
 	case PlanBusiness:
@@ -123,6 +139,8 @@ func plan(name PlanName) Plan {
 			GuestLimit:   intPtr(businessGuestLimit),
 			StorageBytes: int64Ptr(businessStorageBytesPerSeat), PerSeatStorage: true,
 			DashboardHistoryDays: intPtr(paidDashboardHistoryDays),
+			AppToolCallsPerSeat:  intPtr(businessAppToolCallsPerSeat),
+			AutopilotRunsPerSeat: intPtr(businessAutopilotRunsPerSeat),
 		}
 	case PlanScale:
 		return Plan{
