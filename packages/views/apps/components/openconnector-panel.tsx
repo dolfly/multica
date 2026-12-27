@@ -211,7 +211,7 @@ export function OpenConnectorPanel() {
             {groups.map(([name, items]) => (
               <div key={name} className="space-y-1">
                 <h5 className="sticky top-0 bg-background px-1 text-caption font-medium text-muted-foreground">
-                  {name} <span className="text-muted-foreground/70">({items.length})</span>
+                  {name} <span className="text-faint-foreground">({items.length})</span>
                 </h5>
                 <ul className="space-y-1">
                   {items.map((p) => (

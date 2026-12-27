@@ -1,7 +1,9 @@
 package selfhostlicense
 
 import (
+	"encoding/base64"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -47,14 +49,24 @@ func TestParseRejectsTamperAndWrongKey(t *testing.T) {
 	if _, err := Parse(Key("other-token"), encoded); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("wrong key: got %v, want ErrInvalid", err)
 	}
-	// Flip the last base64url character of the tag.
-	b := []byte(encoded)
-	if b[len(b)-1] == 'A' {
-		b[len(b)-1] = 'B'
-	} else {
-		b[len(b)-1] = 'A'
+	// Corrupt the auth tag itself: decode it, flip one byte, re-encode. Flipping
+	// the last base64url character is unreliable — the final char of a 16-byte
+	// tag carries four ignored padding bits, so 'A'↔'B' can decode to the same
+	// tag and GCM would still authenticate (flaky ~1 in 4 runs).
+	parts := strings.Split(encoded, ".")
+	if len(parts) != 3 {
+		t.Fatalf("unexpected encoded shape: %q", encoded)
 	}
-	if _, err := Parse(key, string(b)); !errors.Is(err, ErrInvalid) {
+	tag, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		t.Fatalf("decode tag: %v", err)
+	}
+	if len(tag) == 0 {
+		t.Fatal("empty tag")
+	}
+	tag[len(tag)-1] ^= 0x01
+	parts[2] = base64.RawURLEncoding.EncodeToString(tag)
+	if _, err := Parse(key, strings.Join(parts, ".")); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("tampered: got %v, want ErrInvalid", err)
 	}
 	for name, in := range map[string]string{
