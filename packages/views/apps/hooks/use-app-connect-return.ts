@@ -11,6 +11,9 @@ import { useNavigation } from "../../navigation";
 import { isDesktopShell } from "../../platform";
 
 const CONNECT_FAILED = "composio_connect_failed";
+// Failure codes the hosted connect callback may redirect back with. OpenConnector
+// (DO-753) uses its own code but the same generic failure toast.
+const CONNECT_FAILED_CODES = new Set(["composio_connect_failed", "openconnector_connect_failed"]);
 
 /**
  * The hosted connect flow comes back to the page that started it with
@@ -34,7 +37,8 @@ export function useAppConnectReturn({ tab }: { tab?: string } = {}) {
   const navigation = useNavigation();
   const params = navigation.searchParams;
   const connected = params.get("app_connected") ?? params.get("connected");
-  const failed = params.get("app_connect_error") ?? (params.get("error") === CONNECT_FAILED ? CONNECT_FAILED : null);
+  const failed =
+    params.get("app_connect_error") ?? (CONNECT_FAILED_CODES.has(params.get("error") ?? "") ? CONNECT_FAILED : null);
   const locked = (params.get("app_connect_error_reason") ?? params.get("reason")) === FEATURE_LOCKED_CODE;
   const consumed = useRef<string | null>(null);
 
@@ -53,7 +57,7 @@ export function useAppConnectReturn({ tab }: { tab?: string } = {}) {
     }
     const next = new URLSearchParams(params);
     for (const k of ["app_connected", "app_connect_error", "app_connect_error_reason", "connected", "scope", "integration"]) next.delete(k);
-    if (next.get("error") === CONNECT_FAILED) {
+    if (CONNECT_FAILED_CODES.has(next.get("error") ?? "")) {
       next.delete("error");
       next.delete("reason");
     }

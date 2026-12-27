@@ -2660,7 +2660,12 @@
       "catalog": "Connect a provider",
       "search": "Search providers",
       "connect": "Connect",
-      "disconnect": "Disconnect"
+      "disconnect": "Disconnect",
+      "connect_in_console": "Connect in the OpenConnector console",
+      "category_all": "All categories",
+      "category_label": "Filter by category",
+      "other": "Other",
+      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow."
     }
   },
   "voice_input": {

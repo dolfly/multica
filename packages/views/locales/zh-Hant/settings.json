@@ -2591,7 +2591,12 @@
       "catalog": "連接服務商",
       "search": "搜尋服務商",
       "connect": "連接",
-      "disconnect": "斷開"
+      "disconnect": "斷開",
+      "connect_in_console": "請在 OpenConnector 控制台連接",
+      "category_all": "全部分類",
+      "category_label": "按分類篩選",
+      "other": "其他",
+      "showing": "顯示 {{shown}} / {{total}}，搜尋或選分類以縮小範圍。"
     }
   },
   "voice_input": {
