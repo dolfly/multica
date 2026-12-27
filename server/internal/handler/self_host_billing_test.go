@@ -426,3 +426,112 @@ func TestSelfHostedWorkspaceTeardownDeletesSubscriptionRow(t *testing.T) {
 		t.Fatalf("%d workspace_subscription row(s) survived the workspace teardown", n)
 	}
 }
+
+// TestSelfHostedSummaryWireKeysMatchFrontendContract guards the regression PO
+// caught in production (v0.17.4-fix.2): a 200 summary whose JSON tags follow
+// the frontend's internal camelCase types instead of the wire contract
+// WorkspaceSubscriptionSummarySchema (packages/core/api/schemas.ts) fails the
+// client's zod parse and renders the billing page "unavailable". These
+// assertions read the RAW handler response so a tag drift cannot hide behind
+// a round-trip through the same Go struct, and lock the exact snake_case key
+// set the schema requires.
+func TestSelfHostedSummaryWireKeysMatchFrontendContract(t *testing.T) {
+	useSelfHostedBilling(t)
+	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
+
+	rawSummary := func() map[string]any {
+		req := withCloudSubscriptionWorkspace(newRequest(http.MethodGet, "/api/cloud-subscriptions/summary", nil), "member")
+		w := httptest.NewRecorder()
+		testHandler.GetSelfHostedWorkspaceSubscriptionSummary(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("summary status = %d, body = %s", w.Code, w.Body.String())
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("summary is not a JSON object: %v", err)
+		}
+		return raw
+	}
+	assertKeys := func(obj map[string]any, present []string, absent []string, where string) {
+		t.Helper()
+		for _, k := range present {
+			if _, ok := obj[k]; !ok {
+				t.Errorf("%s missing wire key %q", where, k)
+			}
+		}
+		for _, k := range absent {
+			if _, ok := obj[k]; ok {
+				t.Errorf("%s must not send camelCase key %q (schema reads snake_case)", where, k)
+			}
+		}
+	}
+
+	topPresent := []string{
+		"entitlement", "billing_interval", "human_members", "seat_capacity",
+		"cancel_at_period_end", "grace_until", "has_stripe_customer",
+		"available_actions", "autopilot_addon", "plan_change", "scheduled_plan_change", "trial",
+	}
+	topAbsent := []string{
+		"billingInterval", "humanMembers", "seatCapacity", "cancelAtPeriodEnd",
+		"graceUntil", "hasStripeCustomer", "availableActions", "autopilotAddon",
+		"planChange", "scheduledPlanChange", "storageUpgrade",
+	}
+
+	// Free default: seat_capacity and trial are null (schema: nullable).
+	free := rawSummary()
+	assertKeys(free, topPresent, topAbsent, "summary(free)")
+	if free["seat_capacity"] != nil {
+		t.Errorf("free plan seat_capacity = %v, want null", free["seat_capacity"])
+	}
+	if free["trial"] != nil {
+		t.Errorf("free plan trial = %v, want null", free["trial"])
+	}
+	ent, ok := free["entitlement"].(map[string]any)
+	if !ok {
+		t.Fatalf("entitlement is not an object: %v", free["entitlement"])
+	}
+	assertKeys(ent,
+		[]string{"workspace_id", "plan", "status", "seats", "limits", "current_period_end", "snapshot_expires_at", "version"},
+		[]string{"workspaceId", "currentPeriodEnd", "snapshotExpiresAt"}, "entitlement")
+	limits, ok := ent["limits"].(map[string]any)
+	if !ok {
+		t.Fatalf("limits is not an object: %v", ent["limits"])
+	}
+	assertKeys(limits,
+		[]string{"autopilot_runs", "storage_bytes", "dashboard_history_days", "app_tool_calls"},
+		[]string{"autopilotRuns", "storageBytes", "dashboardHistoryDays", "appToolCalls"}, "limits")
+	actions, ok := free["available_actions"].(map[string]any)
+	if !ok {
+		t.Fatalf("available_actions is not an object: %v", free["available_actions"])
+	}
+	assertKeys(actions,
+		[]string{"checkout", "portal", "purchase_seats", "change_plan", "check_plan_change",
+			"cancel_scheduled_plan_change", "purchase_autopilot_runs", "start_trial"},
+		[]string{"purchaseSeats", "changePlan", "checkPlanChange", "cancelScheduledPlanChange",
+			"purchaseAutopilotRuns", "startTrial"}, "available_actions")
+
+	// Paid plan: seat_capacity becomes an object whose keys are snake_case, and
+	// active_purchase is omitted (schema marks it optional, not nullable).
+	put := withCloudSubscriptionWorkspace(newRequest(http.MethodPut, "/api/cloud-subscriptions/license",
+		map[string]any{"plan": "pro", "seats": 5}), "owner")
+	w := httptest.NewRecorder()
+	testHandler.SetSelfHostedWorkspaceSubscription(w, put)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT license status = %d, body = %s", w.Code, w.Body.String())
+	}
+	pro := rawSummary()
+	assertKeys(pro, topPresent, topAbsent, "summary(pro)")
+	capObj, ok := pro["seat_capacity"].(map[string]any)
+	if !ok {
+		t.Fatalf("pro seat_capacity is not an object: %v", pro["seat_capacity"])
+	}
+	assertKeys(capObj,
+		[]string{"purchased", "used", "reserved", "available", "overcommitted", "version", "pending_quantity"},
+		[]string{"pendingQuantity"}, "seat_capacity")
+	if _, ok := capObj["active_purchase"]; ok {
+		t.Errorf("seat_capacity.active_purchase must be omitted when there is no purchase, got %v", capObj["active_purchase"])
+	}
+	if got := capObj["purchased"]; got != float64(5) {
+		t.Errorf("seat_capacity.purchased = %v, want 5", got)
+	}
+}
