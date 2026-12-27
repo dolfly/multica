@@ -275,6 +275,9 @@ import type {
   RedeemLarkBindingTokenResponse,
   ComposioToolkit,
   ComposioConnectInitResponse,
+  OpenConnectorProvider,
+  OpenConnectorConnection,
+  OpenConnectorConnectInitResponse,
   AppsOverview,
   LarkDomainsResponse,
   LarkRegisterBeginResponse,
@@ -7336,6 +7339,36 @@ export class ApiClient {
   /** Disconnects a Composio connection the caller owns. */
   async deleteComposioConnection(connectionId: string): Promise<void> {
     await this.fetch(`/api/integrations/composio/connections/${connectionId}`, {
+      method: "DELETE",
+    });
+  }
+
+  // OpenConnector integration (DO-753). Self-hosted connector gateway,
+  // parallel to Composio. Routes are user-scoped like Composio's.
+
+  /** The self-hosted OpenConnector providers the user can connect. */
+  async listOpenConnectorProviders(): Promise<OpenConnectorProvider[]> {
+    return this.fetch(`/api/integrations/openconnector/providers`);
+  }
+
+  /** The active OpenConnector connections. */
+  async listOpenConnectorConnections(): Promise<OpenConnectorConnection[]> {
+    return this.fetch(`/api/integrations/openconnector/connections`);
+  }
+
+  /** Starts an OpenConnector OAuth authorization; the browser is sent to the
+   * returned URL. */
+  async openConnectorConnectInit(service: string): Promise<OpenConnectorConnectInitResponse> {
+    return this.fetch(`/api/integrations/openconnector/connect/init`, {
+      method: "POST",
+      body: JSON.stringify({ service }),
+    });
+  }
+
+  /** Disconnects an OpenConnector provider, requesting remote token
+   * revocation. */
+  async deleteOpenConnectorConnection(service: string): Promise<void> {
+    await this.fetch(`/api/integrations/openconnector/connections/${encodeURIComponent(service)}`, {
       method: "DELETE",
     });
   }

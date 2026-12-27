@@ -334,6 +334,11 @@ export type {
   ComposioConnectInitResponse,
 } from "./composio";
 export type {
+  OpenConnectorProvider,
+  OpenConnectorConnection,
+  OpenConnectorConnectInitResponse,
+} from "./openconnector";
+export type {
   AppAccountScope,
   AppAccessLevel,
   AppActionClass,

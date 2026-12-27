@@ -2605,6 +2605,16 @@
       "toast_retry_failed": "Could not trigger lark-cli install.",
       "toast_copied": "Manual install command copied.",
       "toast_copy_failed": "Clipboard unavailable. Copy the command below manually."
+    },
+    "openconnector": {
+      "title": "Self-hosted connectors",
+      "description": "Connect apps through your self-hosted OpenConnector gateway.",
+      "connections": "Connections",
+      "no_connections": "No connected apps yet.",
+      "catalog": "Connect a provider",
+      "search": "Search providers",
+      "connect": "Connect",
+      "disconnect": "Disconnect"
     }
   },
   "voice_input": {

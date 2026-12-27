@@ -21,6 +21,7 @@ import { isImeComposing } from "@multica/core/utils";
 import { ConnectAppDialog } from "../../common/connect-app-dialog";
 import { SavedAppRestriction } from "../../common/saved-app-restriction";
 import { useComposioAvailable } from "../../common/use-composio-available";
+import { useOpenConnectorAvailable } from "../../common/use-openconnector-available";
 import { InfiniteScrollSentinel } from "../../issues/components/infinite-scroll-sentinel";
 import { CollectionPageState } from "../../layout/collection-page";
 import { CollapsedNavTrigger, PageHeader } from "../../layout/page-header";
@@ -37,6 +38,7 @@ import { buildAppDirectory, matchesAppSearch, type DirectoryApp } from "../lib/d
 import { AccountsList, useAccountRows } from "./accounts-list";
 import { AppCardSkeleton } from "./app-card";
 import { DirectoryCard, SetUpCard, type DirectoryCardHandlers } from "./directory-card";
+import { OpenConnectorPanel } from "./openconnector-panel";
 
 const TABS = ["in_use", "attention", "accounts", "all"] as const;
 type DirectoryTab = (typeof TABS)[number];
@@ -88,6 +90,7 @@ function AppsDirectory() {
   const teamAccess = useTeamAppAccess(overview.data);
   const catalog = useQuery(appCatalogOptions(wsId));
   const viewerOverview = useViewerAppsOverview(wsId, overview.data);
+  const openConnectorAvailable = useOpenConnectorAvailable();
   const restore = useRestoreAppAccess();
   const requestTeam = useRequestTeamApp();
   const withdrawTeam = useDismissTeamAppRequests();
@@ -416,6 +419,7 @@ function AppsDirectory() {
                 {t(($) => $.connected_apps.hub.description, { workspace: workspaceName })}
               </p>
             )}
+            {tab === "in_use" && openConnectorAvailable && <OpenConnectorPanel />}
             {content}
             {showPopular && (catalogPending || loaded.directory.popular.length > 0) && (
               <section className="space-y-3">

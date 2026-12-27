@@ -2582,6 +2582,16 @@
       "toast_retry_failed": "lark-cli 설치를 시작하지 못했습니다.",
       "toast_copied": "수동 설치 명령어를 복사했습니다.",
       "toast_copy_failed": "클립보드에 복사할 수 없습니다. 아래 명령어를 직접 복사하세요."
+    },
+    "openconnector": {
+      "title": "Self-hosted connectors",
+      "description": "Connect apps through your self-hosted OpenConnector gateway.",
+      "connections": "Connections",
+      "no_connections": "No connected apps yet.",
+      "catalog": "Connect a provider",
+      "search": "Search providers",
+      "connect": "Connect",
+      "disconnect": "Disconnect"
     }
   },
   "voice_input": {
