@@ -164,6 +164,18 @@
       "portal": "청구 및 인보이스",
       "portal_unavailable": "이 워크스페이스에서 사용할 수 있는 Stripe Billing Portal이 없습니다."
     },
+    "license": {
+      "title": "플랜 및 시트",
+      "description": "이 워크스페이스의 플랜과 구매한 시트를 설정합니다. 무료 플랜은 시트 0개를 기록하며 유료 플랜에는 최소 1개가 필요합니다.",
+      "plan_label": "플랜",
+      "seats_label": "구매한 시트",
+      "seats_hint": "이 워크스페이스가 구매한 시트 수입니다. 이 수를 초과하는 멤버는 추가할 수 없습니다.",
+      "save": "저장",
+      "success": "플랜과 시트를 업데이트했습니다.",
+      "error_title": "플랜과 시트를 업데이트할 수 없습니다",
+      "error_unreadable": "서버 응답을 읽을 수 없습니다. 현재 플랜을 새로고침했습니다.",
+      "error_failed": "플랜과 시트를 업데이트할 수 없습니다. 잠시 후 다시 시도하세요."
+    },
     "limits": {
       "title": "사용량 및 한도",
       "autopilots": "자동화 실행",

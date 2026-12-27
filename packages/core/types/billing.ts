@@ -624,6 +624,23 @@ export interface WorkspaceSubscriptionSeatReconcileResult {
   version: number;
 }
 
+/**
+ * The plan an admin can set on the self-hosted license backend (DO-755): the
+ * four known plans. `free` records zero purchased seats; the paid plans are
+ * seat-governed and require at least one.
+ */
+export type SelfHostedWorkspacePlan = "free" | WorkspaceSubscriptionPaidPlan;
+
+/**
+ * The admin-managed plan + seat change for the self-hosted license backend
+ * (`PUT /api/cloud-subscriptions/license`). The server answers with the
+ * refreshed workspace subscription summary.
+ */
+export interface SetSelfHostedWorkspaceSubscriptionRequest {
+  plan: SelfHostedWorkspacePlan;
+  seats: number;
+}
+
 export interface CreateWorkspaceSubscriptionPortalResponse {
   url: string;
 }

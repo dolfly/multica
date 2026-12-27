@@ -164,6 +164,18 @@
       "portal": "帳單與發票",
       "portal_unavailable": "這個工作區暫時沒有可用的 Stripe Billing Portal。"
     },
+    "license": {
+      "title": "方案與席位",
+      "description": "設定此工作區的方案與已購席位。免費方案記錄 0 個席位；付費方案至少需要 1 個席位。",
+      "plan_label": "方案",
+      "seats_label": "已購席位",
+      "seats_hint": "此工作區已購買的席位數。超過該數量的成員無法新增。",
+      "save": "儲存",
+      "success": "方案與席位已更新。",
+      "error_title": "無法更新方案與席位",
+      "error_unreadable": "伺服器回應無法解析，目前方案已重新整理。",
+      "error_failed": "無法更新方案與席位，請稍後再試。"
+    },
     "limits": {
       "title": "用量與限額",
       "autopilots": "自動化執行",

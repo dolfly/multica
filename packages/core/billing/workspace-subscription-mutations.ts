@@ -7,6 +7,7 @@ import type {
   CreateWorkspaceAutopilotAddonCheckoutRequest,
   PreviewWorkspaceSeatPurchaseRequest,
   PurchaseWorkspaceSeatsRequest,
+  SetSelfHostedWorkspaceSubscriptionRequest,
 } from "../types";
 import { invalidatePlanReads } from "./plan-reads";
 import { workspaceSubscriptionKeys } from "./workspace-subscription-queries";
@@ -33,6 +34,29 @@ export function useReconcileWorkspaceSubscriptionSeats(wsId: string) {
       void queryClient.invalidateQueries({
         queryKey: workspaceSubscriptionKeys.summary(wsId),
       });
+    },
+  });
+}
+
+/**
+ * Records the admin-managed plan and seats on the self-hosted license backend
+ * (DO-757). The server answers with the refreshed summary, so the returned
+ * snapshot replaces the cached one immediately while the whole subscription
+ * scope (plan reads, paid-feature states) revalidates behind it.
+ */
+export function useSetSelfHostedWorkspaceSubscription(wsId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: SetSelfHostedWorkspaceSubscriptionRequest) =>
+      api.setSelfHostedWorkspaceSubscription(data),
+    onSuccess: (summary) => {
+      if (summary) {
+        queryClient.setQueryData(workspaceSubscriptionKeys.summary(wsId), summary);
+      }
+      void queryClient.invalidateQueries({
+        queryKey: workspaceSubscriptionKeys.all(wsId),
+      });
+      invalidatePlanReads(queryClient, wsId);
     },
   });
 }
