@@ -2605,6 +2605,16 @@
       "toast_retry_failed": "Não foi possível iniciar a instalação do lark-cli.",
       "toast_copied": "Comando manual copiado.",
       "toast_copy_failed": "Área de transferência indisponível. Copie o comando abaixo manualmente."
+    },
+    "openconnector": {
+      "title": "Self-hosted connectors",
+      "description": "Connect apps through your self-hosted OpenConnector gateway.",
+      "connections": "Connections",
+      "no_connections": "No connected apps yet.",
+      "catalog": "Connect a provider",
+      "search": "Search providers",
+      "connect": "Connect",
+      "disconnect": "Disconnect"
     }
   },
   "voice_input": {

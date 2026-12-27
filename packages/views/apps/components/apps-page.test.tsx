@@ -32,6 +32,10 @@ vi.mock("@multica/core/auth", () => {
 });
 const composio = vi.hoisted(() => ({ available: true }));
 vi.mock("../../common/use-composio-available", () => ({ useComposioAvailable: () => composio.available }));
+const openconnector = vi.hoisted(() => ({ available: false }));
+vi.mock("../../common/use-openconnector-available", () => ({
+  useOpenConnectorAvailable: () => openconnector.available,
+}));
 
 let overview: AppsOverview;
 const nav = { search: "" };

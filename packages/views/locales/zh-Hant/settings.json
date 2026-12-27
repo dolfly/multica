@@ -2582,6 +2582,16 @@
       "toast_retry_failed": "觸發自動安裝失敗。",
       "toast_copied": "已複製手動安裝指令。",
       "toast_copy_failed": "無法寫入剪貼簿，請手動複製下方指令。"
+    },
+    "openconnector": {
+      "title": "自建連接器",
+      "description": "透過自建 OpenConnector 閘道連接應用。",
+      "connections": "連接",
+      "no_connections": "尚未連接任何應用。",
+      "catalog": "連接服務商",
+      "search": "搜尋服務商",
+      "connect": "連接",
+      "disconnect": "斷開"
     }
   },
   "voice_input": {

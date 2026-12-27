@@ -2582,6 +2582,16 @@
       "toast_retry_failed": "触发自动安装失败。",
       "toast_copied": "已复制手动安装命令。",
       "toast_copy_failed": "无法写入剪贴板，请手动复制下方命令。"
+    },
+    "openconnector": {
+      "title": "自建连接器",
+      "description": "通过自建 OpenConnector 网关连接应用。",
+      "connections": "连接",
+      "no_connections": "尚未连接任何应用。",
+      "catalog": "连接服务商",
+      "search": "搜索服务商",
+      "connect": "连接",
+      "disconnect": "断开"
     }
   },
   "voice_input": {

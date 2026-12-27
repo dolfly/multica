@@ -2605,6 +2605,16 @@
       "toast_retry_failed": "Impossible de lancer l'installation de lark-cli.",
       "toast_copied": "Commande d'installation copiée.",
       "toast_copy_failed": "Presse-papiers indisponible. Copiez la commande ci-dessous manuellement."
+    },
+    "openconnector": {
+      "title": "Self-hosted connectors",
+      "description": "Connect apps through your self-hosted OpenConnector gateway.",
+      "connections": "Connections",
+      "no_connections": "No connected apps yet.",
+      "catalog": "Connect a provider",
+      "search": "Search providers",
+      "connect": "Connect",
+      "disconnect": "Disconnect"
     }
   },
   "voice_input": {

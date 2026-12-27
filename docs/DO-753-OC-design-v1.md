@@ -54,6 +54,7 @@ OpenConnector 运行时 API 统一 envelope：`{"success":true,"message":"OK","d
 - `server/internal/integrations/openconnector`：业务 service —— 签名 state 连接握手、connectionRequest 轮询、`ListApps`/`ListTools`/`GetTool`/`ExecuteTool`/`ListConnections`/`Disconnect`/`ResolveAccount`、provider 缓存。测试：`service_test.go`（fake SDK）、`state_test.go`。
 - `server/internal/connectedapps`：网关第四路接入 —— `resolveAccount` / `toolSearch` / `toolGet` / `toolRun` / `knownToolkit` 增加 OpenConnector 分支；`appForTool` 兼容 `<service>.<name>` 点分 action id；`account` 增加 `openconnector` 标记（`touch` 空操作）。测试：`openconnector_test.go`。
 - `server/internal/handler` + `server/cmd/server/router.go`：`h.OpenConnector` 字段、`/api/integrations/openconnector/*`（connect/init、providers、connections、DELETE）与公开 callback 路由、配置键构造。
+- 前端（`packages/core` + `packages/views`）：`OpenConnectorProvider`/`OpenConnectorConnection` 类型 + `api.listOpenConnectorProviders`/`listOpenConnectorConnections`/`openConnectorConnectInit`/`deleteOpenConnectorConnection`；`@multica/core/openconnector` 查询钩子；`useOpenConnectorAvailable` 可用性门控；`OpenConnectorPanel`（连接列表 + 断开、provider 目录 + 连接），挂在 Settings → Apps 页 `in_use` tab。测试：`openconnector-panel.test.tsx`。
 
 ## 6. 已知限制与后续
 
