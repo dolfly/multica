@@ -16,7 +16,7 @@ import {
   useRequestTeamApp,
   useRestoreAppAccess,
 } from "@multica/core/connected-apps";
-import type { AppAccountScope } from "@multica/core/types";
+import type { AppAccountScope, AppChannelEntry } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { ConnectAppDialog } from "../../common/connect-app-dialog";
 import { SavedAppRestriction } from "../../common/saved-app-restriction";
@@ -52,7 +52,14 @@ function parseTab(value: string | null): DirectoryTab {
   return (TABS as readonly string[]).includes(value ?? "") ? (value as DirectoryTab) : "in_use";
 }
 
-type ConnectTarget = { slug: string; name: string; logo?: string; scope: AppAccountScope };
+type ConnectTarget = {
+  slug: string;
+  name: string;
+  logo?: string;
+  scope: AppAccountScope;
+  channels?: AppChannelEntry[];
+  connectMethod?: "oauth" | "key";
+};
 
 /** The workspace's apps: what agents use, what needs someone, and the catalog. */
 export function AppsPage() {
@@ -133,7 +140,15 @@ function AppsDirectory() {
   const handlers: DirectoryCardHandlers = {
     asking,
     needsUpgrade: teamAccess.needsUpgrade,
-    onConnect: (app, scope) => setConnecting({ slug: app.slug, name: app.name, logo: app.entry?.logo, scope }),
+    onConnect: (app, scope) =>
+      setConnecting({
+        slug: app.slug,
+        name: app.name,
+        logo: app.entry?.logo,
+        scope,
+        channels: app.entry?.channels,
+        connectMethod: app.entry?.connect_method,
+      }),
     onAsk: (app) => {
       setAsking(app.slug);
       requestTeam.mutateAsync({ slug: app.slug }).then(
@@ -447,6 +462,8 @@ function AppsDirectory() {
           slug={connecting.slug}
           name={connecting.name}
           logo={connecting.logo}
+          channels={connecting.channels}
+          connectMethod={connecting.connectMethod}
         />
       )}
     </div>

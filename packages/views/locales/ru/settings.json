@@ -2665,7 +2665,16 @@
       "category_all": "All categories",
       "category_label": "Filter by category",
       "other": "Other",
-      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow."
+      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow.",
+      "toast_connected": "{{app}} подключен через ваш шлюз.",
+      "channel_choice_title": "Подключить через",
+      "channel_choice_description": "Это приложение доступно по обоим каналам. Выберите, где Multica его подключит.",
+      "channel_composio": "Размещённые приложения",
+      "channel_openconnector": "Собственный шлюз",
+      "key_label": "Ключ API",
+      "key_placeholder": "Вставьте ключ API {{app}}",
+      "key_hint": "Хранится в зашифрованном виде на сервере Multica и используется только агентами, которых вы разрешили.",
+      "key_continue": "Подключить по ключу"
     }
   },
   "voice_input": {

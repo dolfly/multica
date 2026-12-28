@@ -5,7 +5,7 @@ import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { useCurrentWorkspace } from "@multica/core/paths";
-import type { AppAccountScope, AppConnection, AppsOverview } from "@multica/core/types";
+import type { AppAccountScope, AppChannelEntry, AppConnection, AppsOverview } from "@multica/core/types";
 import { accountFor } from "../../common/app-status";
 import { ConnectAppDialog } from "../../common/connect-app-dialog";
 import { ObjectSection, ObjectSectionCard } from "../../layout/object-page";
@@ -21,11 +21,16 @@ export function AppAccountsSection({
   name,
   logo,
   overview,
+  channels,
+  connectMethod,
 }: {
   slug: string;
   name: string;
   logo?: string;
   overview: AppsOverview;
+  /** Connect channels the app offers; empty means Composio only. */
+  channels?: AppChannelEntry[];
+  connectMethod?: "oauth" | "key";
 }) {
   const { t } = useT("settings");
   const workspace = useCurrentWorkspace()?.name ?? t(($) => $.page.workspace_fallback);
@@ -130,6 +135,8 @@ export function AppAccountsSection({
           name={name}
           logo={logo}
           initialStep={connecting.initialStep}
+          channels={channels}
+          connectMethod={connectMethod}
         />
       )}
       {activity && <AppAccountDialog scope={activity} slug={slug} name={name} onClose={() => setActivity(null)} />}

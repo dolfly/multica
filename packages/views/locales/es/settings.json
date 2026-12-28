@@ -2619,7 +2619,16 @@
       "category_all": "All categories",
       "category_label": "Filter by category",
       "other": "Other",
-      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow."
+      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow.",
+      "toast_connected": "Conectaste {{app}} a través de tu puerta de enlace.",
+      "channel_choice_title": "Conectar mediante",
+      "channel_choice_description": "Esta app está disponible por ambos canales. Elige dónde la conecta Multica.",
+      "channel_composio": "Apps alojadas",
+      "channel_openconnector": "Puerta de enlace autoalojada",
+      "key_label": "Clave de API",
+      "key_placeholder": "Pega la clave de API de {{app}}",
+      "key_hint": "Se guarda cifrada en el servidor de Multica y solo la usan los agentes que autorices.",
+      "key_continue": "Conectar con clave"
     }
   },
   "voice_input": {

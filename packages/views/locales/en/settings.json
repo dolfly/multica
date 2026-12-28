@@ -2619,7 +2619,16 @@
       "category_all": "All categories",
       "category_label": "Filter by category",
       "other": "Other",
-      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow."
+      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow.",
+      "toast_connected": "Connected {{app}} through your gateway.",
+      "channel_choice_title": "Connect through",
+      "channel_choice_description": "This app is available through both channels. Choose where Multica connects it.",
+      "channel_composio": "Hosted apps",
+      "channel_openconnector": "Self-hosted gateway",
+      "key_label": "API key",
+      "key_placeholder": "Paste your {{app}} API key",
+      "key_hint": "Stored encrypted on the Multica server and used only by agents you authorize.",
+      "key_continue": "Connect with key"
     }
   },
   "voice_input": {

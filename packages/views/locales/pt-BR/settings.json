@@ -2619,7 +2619,16 @@
       "category_all": "All categories",
       "category_label": "Filter by category",
       "other": "Other",
-      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow."
+      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow.",
+      "toast_connected": "{{app}} conectado pela sua porta de entrada.",
+      "channel_choice_title": "Conectar via",
+      "channel_choice_description": "Este app está disponível pelos dois canais. Escolha onde a Multica o conecta.",
+      "channel_composio": "Apps hospedados",
+      "channel_openconnector": "Porta de entrada auto-hospedada",
+      "key_label": "Chave de API",
+      "key_placeholder": "Cole a chave de API do {{app}}",
+      "key_hint": "Armazenada criptografada no servidor da Multica e usada somente pelos agentes que você autorizar.",
+      "key_continue": "Conectar com a chave"
     }
   },
   "voice_input": {

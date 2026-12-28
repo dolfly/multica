@@ -85,6 +85,16 @@ export interface PersonalAppImpact {
   }[];
 }
 
+export type AppChannelName = "composio" | "openconnector";
+
+/** One connect channel an app offers: which side serves it, and how a member
+ * connects through that side. */
+export interface AppChannelEntry {
+  channel: AppChannelName;
+  /** "oauth" (redirect) or "key" (enter an API key / token in Multica). */
+  connect_method?: "oauth" | "key";
+}
+
 export interface AppCatalogEntry {
   slug: string;
   name: string;
@@ -97,8 +107,12 @@ export interface AppCatalogEntry {
   allowed?: boolean;
   /** "key" when connecting asks the member for an API key or token. */
   connect_method?: "oauth" | "key";
-  /** Non-Composio app backend ("multica_remote" | "multica_cli"). */
+  /** Non-Composio app backend ("multica_remote" | "multica_cli" | "openconnector"). */
   provider?: string;
+  /** Connect channels the app offers, in preference order. Empty = Composio
+   * only. Two entries mean the app is reachable through both sides and the
+   * member may pick one (DO-753-B unified directory). */
+  channels?: AppChannelEntry[];
 }
 
 export interface LarkDomainPreset {

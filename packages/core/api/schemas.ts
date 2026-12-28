@@ -6253,6 +6253,15 @@ const AppCatalogEntrySchema = z.object({
   allowed: z.boolean().optional().catch(undefined),
   connect_method: z.enum(["oauth", "key"]).optional().catch(undefined),
   provider: z.string().optional().catch(undefined),
+  channels: z
+    .array(
+      z.object({
+        channel: z.enum(["composio", "openconnector"]),
+        connect_method: z.enum(["oauth", "key"]).optional().catch(undefined),
+      }).loose(),
+    )
+    .optional()
+    .catch(undefined),
 }).loose();
 
 export const AppCatalogResponseSchema = z.object({

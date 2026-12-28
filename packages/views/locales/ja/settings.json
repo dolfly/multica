@@ -2596,7 +2596,16 @@
       "category_all": "All categories",
       "category_label": "Filter by category",
       "other": "Other",
-      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow."
+      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow.",
+      "toast_connected": "{{app}} をゲートウェイ経由で接続しました。",
+      "channel_choice_title": "接続方法",
+      "channel_choice_description": "このアプリは両方のチャンネルで利用できます。Multica が接続する先を選択してください。",
+      "channel_composio": "ホスト型アプリ",
+      "channel_openconnector": "セルフホスト型ゲートウェイ",
+      "key_label": "API キー",
+      "key_placeholder": "{{app}} の API キーを貼り付け",
+      "key_hint": "Multica サーバーに暗号化して保存され、承認したエージェントのみが使用します。",
+      "key_continue": "キーで接続"
     }
   },
   "voice_input": {

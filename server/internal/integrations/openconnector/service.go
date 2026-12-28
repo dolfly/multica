@@ -59,6 +59,7 @@ type SDK interface {
 	ListConnections(ctx context.Context) ([]sdk.Connection, error)
 	StartConnectionRequest(ctx context.Context, in sdk.StartConnectionRequestInput) (*sdk.ConnectionRequestStart, error)
 	GetConnectionRequest(ctx context.Context, requestID string) (*sdk.ConnectionRequest, error)
+	ConnectWithAPIKey(ctx context.Context, in sdk.ConnectWithAPIKeyInput) (*sdk.Connection, error)
 	Disconnect(ctx context.Context, service string, revoke bool) error
 }
 
@@ -283,6 +284,36 @@ func (s *Service) CallbackRedirect(result CallbackResult, success bool) string {
 	return s.frontendURL + "/settings?" + q.Encode()
 }
 
+// ConnectAPIKey connects a key-typed provider with a member-supplied API key
+// (POST /v1/connections/{service}/connect/api-key) and returns the resulting
+// connection. Key providers cannot start an OAuth flow, so this is the only
+// path Multica can take for them without sending the member to the
+// OpenConnector console.
+func (s *Service) ConnectAPIKey(ctx context.Context, service, apiKey string, extra map[string]string) (ConnectionView, error) {
+	slug := normalizeService(service)
+	if slug == "" {
+		return ConnectionView{}, ErrProviderNotSupported
+	}
+	conn, err := s.sdk.ConnectWithAPIKey(ctx, sdk.ConnectWithAPIKeyInput{
+		Service: slug,
+		APIKey:  apiKey,
+		Extra:   extra,
+	})
+	if err != nil {
+		return ConnectionView{}, err
+	}
+	return connectionToView(*conn), nil
+}
+
+func connectionToView(c sdk.Connection) ConnectionView {
+	return ConnectionView{
+		ID:          c.ID,
+		Service:     c.Service,
+		Status:      c.Status,
+		DisplayName: c.DisplayName,
+	}
+}
+
 // ConnectionView is the API-facing view of one OpenConnector connection.
 type ConnectionView struct {
 	ID          string `json:"id"`
@@ -299,12 +330,7 @@ func (s *Service) ListConnections(ctx context.Context) ([]ConnectionView, error)
 	}
 	out := make([]ConnectionView, 0, len(conns))
 	for _, c := range conns {
-		out = append(out, ConnectionView{
-			ID:          c.ID,
-			Service:     c.Service,
-			Status:      c.Status,
-			DisplayName: c.DisplayName,
-		})
+		out = append(out, connectionToView(c))
 	}
 	return out, nil
 }

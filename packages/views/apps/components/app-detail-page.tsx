@@ -92,7 +92,7 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
         />
         {data ? (
           <>
-            <AppAccountsSection slug={toolkitSlug} name={name} logo={entry?.logo} overview={data} />
+            <AppAccountsSection slug={toolkitSlug} name={name} logo={entry?.logo} overview={data} channels={entry?.channels} connectMethod={entry?.connect_method} />
             <AppAgentsCard slug={toolkitSlug} name={name} entry={entry} overview={data} />
             <AppActivityCard slug={toolkitSlug} name={name} canManage={data.can_manage} />
           </>

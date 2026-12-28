@@ -2596,7 +2596,16 @@
       "category_all": "全部分类",
       "category_label": "按分类筛选",
       "other": "其他",
-      "showing": "显示 {{shown}} / {{total}}，搜索或选分类以缩小范围。"
+      "showing": "显示 {{shown}} / {{total}}，搜索或选分类以缩小范围。",
+      "toast_connected": "已通过自建网关连接 {{app}}。",
+      "channel_choice_title": "通过哪一侧连接",
+      "channel_choice_description": "该应用两条通道都可用，请选择 Multica 从哪一侧连接。",
+      "channel_composio": "托管应用",
+      "channel_openconnector": "自建网关",
+      "key_label": "API 密钥",
+      "key_placeholder": "粘贴 {{app}} 的 API 密钥",
+      "key_hint": "密钥加密存储在 Multica 服务器上，仅由你授权的智能体使用。",
+      "key_continue": "使用密钥连接"
     }
   },
   "voice_input": {
