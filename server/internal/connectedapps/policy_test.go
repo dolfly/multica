@@ -329,6 +329,8 @@ type stubOverlayDB struct {
 	agentApps      []db.AgentApp
 	remoteConns    map[string]db.RemoteAppConnection
 	classOverrides []db.AppToolClassOverride
+	ocTeam         []db.OpenconnectorConnection
+	ocPersonal     []db.OpenconnectorConnection
 
 	rulesBatchCalls      atomic.Int32
 	rulesSingleCalls     atomic.Int32
@@ -350,6 +352,11 @@ func (s *stubOverlayDB) Query(_ context.Context, sql string, _ ...any) (pgx.Rows
 		return &stubOverlayRows{rows: rows}, nil
 	case strings.Contains(sql, "FROM workspace_composio_connection"):
 		return &stubOverlayRows{}, nil
+	case strings.Contains(sql, "FROM openconnector_connection"):
+		if strings.Contains(sql, "owner_user_id IS NULL") {
+			return ocRows(s.ocTeam), nil
+		}
+		return ocRows(s.ocPersonal), nil
 	case strings.Contains(sql, "FROM app_action_rule"):
 		if strings.Contains(sql, "ANY(") {
 			s.rulesBatchCalls.Add(1)

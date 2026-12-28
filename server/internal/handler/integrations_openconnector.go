@@ -3,10 +3,12 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	openconnector "github.com/multica-ai/multica/server/internal/integrations/openconnector"
 	openconnectorsdk "github.com/multica-ai/multica/server/pkg/openconnector"
 )
@@ -21,9 +23,11 @@ import (
 
 // OpenConnectorConnectInitRequest is the POST /connect/init body.
 type OpenConnectorConnectInitRequest struct {
-	Service  string `json:"service"`
-	ReturnTo string `json:"return_to,omitempty"`
-	Desktop  bool   `json:"desktop,omitempty"`
+	Service     string `json:"service"`
+	ReturnTo    string `json:"return_to,omitempty"`
+	Desktop     bool   `json:"desktop,omitempty"`
+	Scope       string `json:"scope,omitempty"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
 // OpenConnectorConnectInitResponse carries the provider authorization URL the
@@ -42,9 +46,11 @@ type OpenConnectorConnectionResponse struct {
 
 // OpenConnectorConnectAPIKeyRequest is the POST /connect/api-key body.
 type OpenConnectorConnectAPIKeyRequest struct {
-	Service string            `json:"service"`
-	APIKey  string            `json:"api_key"`
-	Extra   map[string]string `json:"extra,omitempty"`
+	Service     string            `json:"service"`
+	APIKey      string            `json:"api_key"`
+	Extra       map[string]string `json:"extra,omitempty"`
+	Scope       string            `json:"scope,omitempty"`
+	WorkspaceID string            `json:"workspace_id,omitempty"`
 }
 
 // OpenConnectorProviderResponse is the wire shape for one connectable app.
@@ -54,6 +60,76 @@ type OpenConnectorProviderResponse struct {
 	Category      string `json:"category,omitempty"`
 	Connectable   bool   `json:"connectable"`
 	ConnectMethod string `json:"connect_method,omitempty"`
+}
+
+// openConnectorConnectAttribution validates the connect scope and workspace
+// from the request body and returns the attribution sealed into the connect
+// state plus the owner UUID (invalid for a team connection). A team connection
+// requires an admin; a personal one any member.
+func (h *Handler) openConnectorConnectAttribution(w http.ResponseWriter, r *http.Request, workspaceIDStr, scope string) (openconnector.Attribution, bool) {
+	if strings.TrimSpace(workspaceIDStr) == "" {
+		writeError(w, http.StatusBadRequest, "workspace_id is required")
+		return openconnector.Attribution{}, false
+	}
+	workspaceID, ok := parseUUIDOrBadRequest(w, workspaceIDStr, "workspace_id")
+	if !ok {
+		return openconnector.Attribution{}, false
+	}
+	if scope == "" {
+		scope = openconnector.ScopePersonal
+	}
+	if scope != openconnector.ScopeTeam && scope != openconnector.ScopePersonal {
+		writeError(w, http.StatusBadRequest, "scope must be 'team' or 'personal'")
+		return openconnector.Attribution{}, false
+	}
+	member, ok := h.requireWorkspaceMember(w, r, workspaceIDStr, "workspace not found")
+	if !ok {
+		return openconnector.Attribution{}, false
+	}
+	if scope == openconnector.ScopeTeam && !roleAllowed(member.Role, "owner", "admin") {
+		writeError(w, http.StatusForbidden, "only workspace admins can connect team accounts")
+		return openconnector.Attribution{}, false
+	}
+	attr := openconnector.Attribution{
+		Scope:       scope,
+		WorkspaceID: uuidToString(workspaceID),
+		ActorID:     uuidToString(member.UserID),
+	}
+	if scope == openconnector.ScopePersonal {
+		attr.OwnerUserID = uuidToString(member.UserID)
+	}
+	return attr, true
+}
+
+// recordOpenConnectorConnect writes the local mirror row for a connection the
+// caller just made, honoring the scope resolved by the signed state or body.
+func (h *Handler) recordOpenConnectorConnect(w http.ResponseWriter, r *http.Request, attr openconnector.Attribution, service, connectionID, displayName string) bool {
+	if h.ConnectedApps == nil {
+		return true
+	}
+	workspaceID, err := parseUUIDString(attr.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid workspace in connect state")
+		return false
+	}
+	actorID, err := parseUUIDString(attr.ActorID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid actor in connect state")
+		return false
+	}
+	ownerID := pgtype.UUID{}
+	if attr.Scope == openconnector.ScopePersonal {
+		ownerID, err = parseUUIDString(attr.OwnerUserID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid owner in connect state")
+			return false
+		}
+	}
+	if err := h.ConnectedApps.RecordOpenConnectorConnection(r.Context(), workspaceID, ownerID, actorID, service, connectionID, displayName); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to record openconnector connection")
+		return false
+	}
+	return true
 }
 
 // OpenConnectorConnectInit starts an OAuth authorization for a provider and
@@ -72,7 +148,11 @@ func (h *Handler) OpenConnectorConnectInit(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "service is required")
 		return
 	}
-	redirectURL, err := h.OpenConnector.BeginConnect(r.Context(), req.Service, req.ReturnTo, req.Desktop)
+	attr, ok := h.openConnectorConnectAttribution(w, r, req.WorkspaceID, req.Scope)
+	if !ok {
+		return
+	}
+	redirectURL, err := h.OpenConnector.BeginConnect(r.Context(), req.Service, req.ReturnTo, req.Desktop, attr)
 	if err != nil {
 		// Surface a client-side rejection (e.g. an api_key-only provider that
 		// cannot start an OAuth flow) as a 4xx with the connector's message
@@ -121,6 +201,10 @@ func (h *Handler) OpenConnectorConnectAPIKey(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "api_key is required")
 		return
 	}
+	attr, ok := h.openConnectorConnectAttribution(w, r, req.WorkspaceID, req.Scope)
+	if !ok {
+		return
+	}
 	conn, err := h.OpenConnector.ConnectAPIKey(r.Context(), req.Service, req.APIKey, req.Extra)
 	if err != nil {
 		if errors.Is(err, openconnector.ErrProviderNotSupported) {
@@ -140,6 +224,9 @@ func (h *Handler) OpenConnectorConnectAPIKey(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		writeError(w, http.StatusBadGateway, "failed to connect openconnector provider with api key")
+		return
+	}
+	if !h.recordOpenConnectorConnect(w, r, attr, req.Service, conn.ID, conn.DisplayName) {
 		return
 	}
 	writeJSON(w, http.StatusOK, OpenConnectorConnectionResponse{
@@ -165,6 +252,20 @@ func (h *Handler) OpenConnectorCallback(w http.ResponseWriter, r *http.Request) 
 		// write error) collapses to the generic failure redirect.
 		http.Redirect(w, r, h.OpenConnector.CallbackRedirect(result, false), http.StatusFound)
 		return
+	}
+	// The connect succeeded: record the scope/owner mirror so the gateway
+	// authorizes and reports this connection like a Composio one.
+	if h.ConnectedApps != nil && result.ConnectionID != "" {
+		if workspaceID, perr := parseUUIDString(result.Attribution.WorkspaceID); perr == nil {
+			actorID, _ := parseUUIDString(result.Attribution.ActorID)
+			ownerID := pgtype.UUID{}
+			if result.Attribution.Scope == openconnector.ScopePersonal {
+				ownerID, _ = parseUUIDString(result.Attribution.OwnerUserID)
+			}
+			if err := h.ConnectedApps.RecordOpenConnectorConnection(r.Context(), workspaceID, ownerID, actorID, result.Service, result.ConnectionID, ""); err != nil {
+				slog.Error("openconnector callback: record mirror failed", "service", result.Service, "error", err)
+			}
+		}
 	}
 	http.Redirect(w, r, h.OpenConnector.CallbackRedirect(result, true), http.StatusFound)
 }
@@ -226,7 +327,8 @@ func (h *Handler) DeleteOpenConnectorConnection(w http.ResponseWriter, r *http.R
 		writeFeatureDisabled(w, "openconnector_not_configured", "openconnector integration not configured")
 		return
 	}
-	err := h.OpenConnector.Disconnect(r.Context(), chi.URLParam(r, "service"), true)
+	service := chi.URLParam(r, "service")
+	err := h.OpenConnector.Disconnect(r.Context(), service, true)
 	if err != nil {
 		if errors.Is(err, openconnector.ErrConnectionNotFound) {
 			writeError(w, http.StatusNotFound, "openconnector connection not found")
@@ -234,6 +336,11 @@ func (h *Handler) DeleteOpenConnectorConnection(w http.ResponseWriter, r *http.R
 		}
 		writeError(w, http.StatusBadGateway, "failed to disconnect openconnector connection")
 		return
+	}
+	// The shared single-tenant credential is gone: drop every mirror row so no
+	// scope still claims the connection.
+	if h.ConnectedApps != nil {
+		_ = h.ConnectedApps.RevokeOpenConnectorService(r.Context(), service)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

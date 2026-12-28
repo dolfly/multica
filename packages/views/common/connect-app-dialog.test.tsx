@@ -136,7 +136,10 @@ describe("ConnectAppDialog", () => {
     await user.click(screen.getByRole("button", { name: enSettings.connected_apps.openconnector.key_continue }));
 
     await waitFor(() => {
-      expect(mockOpenConnectorConnectAPIKey).toHaveBeenCalledWith("openweather", "ow-secret");
+      expect(mockOpenConnectorConnectAPIKey).toHaveBeenCalledWith("openweather", "ow-secret", undefined, {
+        scope: "personal",
+        workspaceId: "ws-1",
+      });
     });
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
@@ -159,6 +162,8 @@ describe("ConnectAppDialog", () => {
       expect(mockOpenConnectorConnectInit).toHaveBeenCalledWith("github", {
         returnTo: "/acme/apps",
         desktop: false,
+        scope: "personal",
+        workspaceId: "ws-1",
       });
     });
     expect(mockOpenExternal).toHaveBeenCalledWith("https://oc.example.test/oauth", {

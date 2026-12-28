@@ -122,7 +122,7 @@ func TestBeginCompleteCallback(t *testing.T) {
 	}
 	svc := testService(t, f)
 
-	url, err := svc.BeginConnect(context.Background(), "GitHub", "/issue/1", false)
+	url, err := svc.BeginConnect(context.Background(), "GitHub", "/issue/1", false, Attribution{Scope: ScopeTeam, WorkspaceID: "ws-1", ActorID: "u-1"})
 	if err != nil {
 		t.Fatalf("BeginConnect: %v", err)
 	}
@@ -142,12 +142,15 @@ func TestBeginCompleteCallback(t *testing.T) {
 	if result.Service != "github" || result.ConnectionID != "conn-1" || result.ReturnTo != "/issue/1" {
 		t.Fatalf("result = %+v", result)
 	}
+	if result.Attribution.Scope != ScopeTeam || result.Attribution.WorkspaceID != "ws-1" || result.Attribution.ActorID != "u-1" {
+		t.Fatalf("attribution = %+v", result.Attribution)
+	}
 }
 
 func TestCompleteCallbackNonSuccess(t *testing.T) {
 	f := &fakeSDK{}
 	svc := testService(t, f)
-	_, err := svc.BeginConnect(context.Background(), "github", "", false)
+	_, err := svc.BeginConnect(context.Background(), "github", "", false, Attribution{})
 	if err != nil {
 		t.Fatalf("BeginConnect: %v", err)
 	}
@@ -166,7 +169,7 @@ func TestCompleteCallbackUnknownState(t *testing.T) {
 
 func TestBeginConnectUnknownProvider(t *testing.T) {
 	svc := testService(t, &fakeSDK{})
-	if _, err := svc.BeginConnect(context.Background(), "   ", "", false); err != ErrProviderNotSupported {
+	if _, err := svc.BeginConnect(context.Background(), "   ", "", false, Attribution{}); err != ErrProviderNotSupported {
 		t.Fatalf("expected ErrProviderNotSupported, got %v", err)
 	}
 }
@@ -183,7 +186,7 @@ func TestBeginConnectPropagatesSDKError(t *testing.T) {
 	}
 	svc := testService(t, f)
 
-	_, err := svc.BeginConnect(context.Background(), "17track", "", false)
+	_, err := svc.BeginConnect(context.Background(), "17track", "", false, Attribution{})
 	if err == nil {
 		t.Fatal("expected error")
 	}

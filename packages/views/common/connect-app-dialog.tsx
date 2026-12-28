@@ -155,13 +155,13 @@ function StandardConnectAppDialog({
       const desktop = isDesktopShell();
       if (selected.channel === "openconnector") {
         if (isKey) {
-          await api.openConnectorConnectAPIKey(slug, apiKey.trim());
+          await api.openConnectorConnectAPIKey(slug, apiKey.trim(), undefined, { scope, workspaceId: wsId });
           toast.success(t(($) => $.connected_apps.openconnector.toast_connected, { app: name }));
           qc.invalidateQueries({ queryKey: openConnectorKeys.connections() });
           finish();
           return;
         }
-        const { redirect_url } = await api.openConnectorConnectInit(slug, { returnTo: target, desktop });
+        const { redirect_url } = await api.openConnectorConnectInit(slug, { returnTo: target, desktop, scope, workspaceId: wsId });
         openExternal(redirect_url, { webTarget: "same-tab" });
         // Desktop finishes the flow in the system browser and stays here.
         if (desktop) finish();
