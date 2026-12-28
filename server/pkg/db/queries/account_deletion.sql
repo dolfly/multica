@@ -213,6 +213,9 @@ lark_apps AS (
 composio AS (
     DELETE FROM user_composio_connection WHERE user_id = $1
 ),
+openconnector_connections AS (
+    DELETE FROM openconnector_connection WHERE owner_user_id = $1
+),
 client_usage AS (
     DELETE FROM client_usage_daily WHERE user_id = $1
 ),
