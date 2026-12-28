@@ -52,12 +52,14 @@
 
 ## 4. 配置开关语义
 
+Composio 是目录的**主通道**：`ListAppCatalog` 首先经过 `appsReady` 门（`h.Composio == nil` 或 `h.ConnectedApps == nil` 或 `composioMCPAppsEnabled` 关闭 → 整页 `403 apps_not_configured`）。因此「仅 OpenConnector、无 Composio」的部署**不会**优雅降级为 OC-only 目录，而是整体 403；是否放开该门留给后续卡评估（当前生产双通道均配置，无影响）。
+
 | 开关 | 效果 |
 | --- | --- |
-| `COMPOSIO_*` 未设 | Composio 侧映射为空 → 只丢 Composio 独有 app，共享 app 仍在 OpenConnector 通道 |
+| `COMPOSIO_*` 未设 | 目录整体 403（`appsReady` 门），不存在「只丢 Composio 独有 app、共享 app 走 OC」的降级 |
 | `OPENCONNECTOR_*` 未设 | OpenConnector 侧映射为空 → 只丢 OC 独有 app，共享 app 仍在 Composio 通道 |
 
-两侧都未设 → 目录为空，前端 `useComposioAvailable` 显示「Apps aren't available on this server」。开关**只影响「哪一侧的独有 app 可见」**，不影响共享 app 的通道选择。
+OpenConnector 关闭 → 目录降级为纯 Composio（不 502 整页）。开关**只影响「哪一侧的独有 app 可见」**，不影响共享 app 的通道选择（该语义仅 OpenConnector 方向生效）。
 
 ## 5. 连接流（前端复用 `ConnectAppDialog`）
 

@@ -513,7 +513,7 @@ func TestSelfHostedSummaryWireKeysMatchFrontendContract(t *testing.T) {
 	// Paid plan: seat_capacity becomes an object whose keys are snake_case, and
 	// active_purchase is omitted (schema marks it optional, not nullable).
 	put := withCloudSubscriptionWorkspace(newRequest(http.MethodPut, "/api/cloud-subscriptions/license",
-		map[string]any{"plan": "pro", "seats": 5}), "owner")
+		map[string]any{"license": issueTestLicense(t, selfhostlicense.License{LicenseID: "lic-wire", Plan: "pro", Seats: 5, IssuedAt: time.Now().UTC()})}), "owner")
 	w := httptest.NewRecorder()
 	testHandler.SetSelfHostedWorkspaceSubscription(w, put)
 	if w.Code != http.StatusOK {
