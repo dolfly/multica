@@ -7379,10 +7379,11 @@ export class ApiClient {
   }
 
   /** Starts an OpenConnector OAuth authorization; the browser is sent to the
-   * returned URL and comes back to `returnTo` when given. */
+   * returned URL and comes back to `returnTo` when given. `scope`/`workspaceId`
+   * attribute the connection (DO-762). */
   async openConnectorConnectInit(
     service: string,
-    options?: { returnTo?: string; desktop?: boolean },
+    options?: { returnTo?: string; desktop?: boolean; scope?: AppAccountScope; workspaceId?: string },
   ): Promise<OpenConnectorConnectInitResponse> {
     return this.fetch(`/api/integrations/openconnector/connect/init`, {
       method: "POST",
@@ -7390,20 +7391,29 @@ export class ApiClient {
         service,
         ...(options?.returnTo ? { return_to: options.returnTo } : {}),
         ...(options?.desktop ? { desktop: true } : {}),
+        ...(options?.scope ? { scope: options.scope } : {}),
+        ...(options?.workspaceId ? { workspace_id: options.workspaceId } : {}),
       }),
     });
   }
 
   /** Connects a key-typed OpenConnector provider with a member-supplied API
-   * key; returns the resulting connection. */
+   * key; returns the resulting connection. `scope`/`workspaceId` attribute it. */
   async openConnectorConnectAPIKey(
     service: string,
     apiKey: string,
     extra?: Record<string, string>,
+    options?: { scope?: AppAccountScope; workspaceId?: string },
   ): Promise<OpenConnectorConnection> {
     return this.fetch(`/api/integrations/openconnector/connect/api-key`, {
       method: "POST",
-      body: JSON.stringify({ service, api_key: apiKey, ...(extra ? { extra } : {}) }),
+      body: JSON.stringify({
+        service,
+        api_key: apiKey,
+        ...(extra ? { extra } : {}),
+        ...(options?.scope ? { scope: options.scope } : {}),
+        ...(options?.workspaceId ? { workspace_id: options.workspaceId } : {}),
+      }),
     });
   }
 

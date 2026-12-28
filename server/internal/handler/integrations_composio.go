@@ -349,6 +349,11 @@ func (h *Handler) DeleteComposioConnection(w http.ResponseWriter, r *http.Reques
 		// Personal native Lark CLI app accounts are removed here too.
 		_, err = h.ConnectedApps.DisconnectLark(r.Context(), connUUID, connectedapps.ScopePersonal, userUUID)
 	}
+	if errors.Is(err, composio.ErrConnectionNotFound) && h.ConnectedApps != nil {
+		// Personal OpenConnector accounts (DO-762) are removed here too; the
+		// mirror row is revoked, not the shared single-tenant upstream.
+		_, err = h.ConnectedApps.DisconnectOpenConnectorForUser(r.Context(), userUUID, connUUID)
+	}
 	if err != nil {
 		if errors.Is(err, composio.ErrConnectionNotFound) {
 			writeError(w, http.StatusNotFound, "composio connection not found")

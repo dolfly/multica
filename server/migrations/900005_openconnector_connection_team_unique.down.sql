@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS openconnector_connection_team_unique;

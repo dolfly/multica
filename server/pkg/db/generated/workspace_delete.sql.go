@@ -674,6 +674,9 @@ deleted_lark_app_connections AS (
 deleted_personal_composio_connections AS (
     DELETE FROM user_composio_connection WHERE workspace_id = $1
 ),
+deleted_openconnector_connections AS (
+    DELETE FROM openconnector_connection WHERE workspace_id = $1
+),
 deleted_agent_apps AS (
     DELETE FROM agent_app WHERE workspace_id = $1
 ),

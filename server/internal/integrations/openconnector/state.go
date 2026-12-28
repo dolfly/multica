@@ -29,10 +29,14 @@ var (
 // everything the callback needs except the connectionRequestId, which is held
 // server-side keyed by the state token (OpenConnector does not echo it).
 type stateClaims struct {
-	Service  string `json:"s"`
-	ReturnTo string `json:"r,omitempty"`
-	Desktop  bool   `json:"d,omitempty"`
-	Exp      int64  `json:"e"`
+	Service     string `json:"s"`
+	ReturnTo    string `json:"r,omitempty"`
+	Desktop     bool   `json:"d,omitempty"`
+	Scope       string `json:"sc,omitempty"`
+	WorkspaceID string `json:"w,omitempty"`
+	OwnerUserID string `json:"o,omitempty"`
+	ActorID     string `json:"a,omitempty"`
+	Exp         int64  `json:"e"`
 }
 
 // SafeReturnPath reports whether p is a same-origin app path: absolute,

@@ -303,6 +303,18 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 			return runtimeapps.MCPOverlayResult{}, err
 		}
 	}
+	ocTeam := map[string]db.OpenconnectorConnection{}
+	ocPersonal := map[string]db.OpenconnectorConnection{}
+	if s.openConnectorEnabled() {
+		if ocTeam, err = s.activeOpenConnectorTeamAccounts(ctx, agent.WorkspaceID); err != nil {
+			return runtimeapps.MCPOverlayResult{}, err
+		}
+		if originatorUserID.Valid {
+			if ocPersonal, err = s.activeOpenConnectorPersonalAccounts(ctx, agent.WorkspaceID, originatorUserID); err != nil {
+				return runtimeapps.MCPOverlayResult{}, err
+			}
+		}
+	}
 	servers := map[string]gatewayServer{GatewayServerName: {Type: "http", URL: s.gatewayURL}}
 	meta := make([]runtimeapps.ConnectedApp, 0, len(apps))
 
@@ -390,6 +402,28 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 				cliDomains = DomainsFromScopes(conn.GrantedScopes)
 				policyDigest = larkPolicyDigest(acct.scope, level, conn)
 			}
+		} else if s.isOpenConnectorApp(ctx, slug) {
+			// OpenConnector (DO-762) resolves through its local mirror with the
+			// same team/personal scope as Composio.
+			if app.AccountScope == ScopeTeam {
+				if row, ok := ocTeam[slug]; ok {
+					status = "connected"
+					policyDigest = computeActionPolicyDigest(
+						ScopeTeam, level, util.UUIDToString(row.ID), row.ConnectionID,
+						openconnectorConnectionRevision(row.UpdatedAt), pgtype.UUID{},
+						rulesByKey[ruleBucketKey{slug: slug, owner: pgtype.UUID{}}],
+						overridesBySlug[slug],
+					)
+				}
+			} else if row, ok := ocPersonal[slug]; ok {
+				status = "connected"
+				policyDigest = computeActionPolicyDigest(
+					ScopePersonal, level, util.UUIDToString(row.ID), row.ConnectionID,
+					openconnectorConnectionRevision(row.UpdatedAt), originatorUserID,
+					rulesByKey[ruleBucketKey{slug: slug, owner: originatorUserID}],
+					overridesBySlug[slug],
+				)
+			}
 		} else if app.AccountScope == ScopeTeam {
 			if row, ok := team[app.ToolkitSlug]; ok {
 				status = "connected"
@@ -457,6 +491,14 @@ func remoteConnectionRevision(row db.RemoteAppConnection) string {
 
 func composioConnectionRevision(authConfigID string, updatedAt pgtype.Timestamptz) string {
 	return strings.TrimSpace(authConfigID) + "|" + formatPolicyTimestamp(updatedAt)
+}
+
+// openconnectorConnectionRevision captures in-place re-connect metadata on an
+// openconnector_connection row whose id stays stable across upserts: a re-connect
+// rewrites connection_id/updated_at, so the digest changes only when the
+// upstream connection actually changed.
+func openconnectorConnectionRevision(updatedAt pgtype.Timestamptz) string {
+	return formatPolicyTimestamp(updatedAt)
 }
 
 func computeActionPolicyDigest(
@@ -601,6 +643,124 @@ func (s *Service) activePersonalAccounts(ctx context.Context, workspaceID, userI
 	return out, nil
 }
 
+// openConnectorEnabled reports whether the self-hosted OpenConnector channel
+// is on and has a DB handle for its local mirror.
+func (s *Service) openConnectorEnabled() bool {
+	return s.openconnector != nil && s.q != nil
+}
+
+// activeOpenConnectorTeamAccounts maps a workspace's active OpenConnector
+// team accounts by normalized service slug.
+func (s *Service) activeOpenConnectorTeamAccounts(ctx context.Context, workspaceID pgtype.UUID) (map[string]db.OpenconnectorConnection, error) {
+	rows, err := s.q.ListOpenConnectorTeamConnections(ctx, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("connectedapps: list openconnector team accounts: %w", err)
+	}
+	out := map[string]db.OpenconnectorConnection{}
+	for _, row := range rows {
+		if row.Status != "active" {
+			continue
+		}
+		slug := NormalizeSlug(row.Service)
+		if _, dup := out[slug]; !dup {
+			out[slug] = row
+		}
+	}
+	return out, nil
+}
+
+// activeOpenConnectorPersonalAccounts maps a member's active OpenConnector
+// personal accounts by normalized service slug.
+func (s *Service) activeOpenConnectorPersonalAccounts(ctx context.Context, workspaceID, userID pgtype.UUID) (map[string]db.OpenconnectorConnection, error) {
+	rows, err := s.q.ListOpenConnectorPersonalConnections(ctx, db.ListOpenConnectorPersonalConnectionsParams{WorkspaceID: workspaceID, OwnerUserID: userID})
+	if err != nil {
+		return nil, fmt.Errorf("connectedapps: list openconnector personal accounts: %w", err)
+	}
+	out := map[string]db.OpenconnectorConnection{}
+	for _, row := range rows {
+		if row.Status != "active" {
+			continue
+		}
+		slug := NormalizeSlug(row.Service)
+		if _, dup := out[slug]; !dup {
+			out[slug] = row
+		}
+	}
+	return out, nil
+}
+
+// RecordOpenConnectorConnection writes (or reactivates) the local mirror row
+// for an OpenConnector connection the caller just connected. A valid ownerID
+// scopes it to that member (personal); an invalid ownerID scopes it to the
+// workspace (team). actorID is the member who connected it.
+func (s *Service) RecordOpenConnectorConnection(ctx context.Context, workspaceID, ownerID, actorID pgtype.UUID, service, connectionID, displayName string) error {
+	slug := NormalizeSlug(service)
+	if !ownerID.Valid {
+		_, err := s.q.UpsertOpenConnectorTeamConnection(ctx, db.UpsertOpenConnectorTeamConnectionParams{
+			WorkspaceID: workspaceID, Service: slug, ConnectionID: connectionID, DisplayName: displayName, ConnectedBy: actorID,
+		})
+		return err
+	}
+	_, err := s.q.UpsertOpenConnectorPersonalConnection(ctx, db.UpsertOpenConnectorPersonalConnectionParams{
+		WorkspaceID: workspaceID, OwnerUserID: ownerID, Service: slug, ConnectionID: connectionID, DisplayName: displayName, ConnectedBy: actorID,
+	})
+	return err
+}
+
+// DisconnectOpenConnector revokes one mirror row (a team or personal account)
+// identified by id and returns the row. It does NOT touch the shared
+// single-tenant upstream credential, which other scope rows may still use; the
+// OpenConnector panel's admin disconnect removes that. Returns
+// composio.ErrConnectionNotFound when no such row exists.
+func (s *Service) DisconnectOpenConnector(ctx context.Context, workspaceID, id pgtype.UUID) (db.OpenconnectorConnection, error) {
+	row, err := s.q.GetOpenConnectorConnection(ctx, db.GetOpenConnectorConnectionParams{ID: id, WorkspaceID: workspaceID})
+	if err != nil {
+		if isNoRows(err) {
+			return db.OpenconnectorConnection{}, composiointeg.ErrConnectionNotFound
+		}
+		return db.OpenconnectorConnection{}, err
+	}
+	if row.Status == "revoked" {
+		return row, nil
+	}
+	if err := s.q.SetOpenConnectorConnectionStatus(ctx, db.SetOpenConnectorConnectionStatusParams{ID: row.ID, WorkspaceID: workspaceID, Status: "revoked"}); err != nil {
+		return row, fmt.Errorf("connectedapps: revoke openconnector account: %w", err)
+	}
+	row.Status = "revoked"
+	return row, nil
+}
+
+// RevokeOpenConnectorService mirrors an admin removing the shared upstream
+// credential from the OpenConnector panel: every mirror row for the service
+// is revoked, whatever workspace it belongs to.
+func (s *Service) RevokeOpenConnectorService(ctx context.Context, service string) error {
+	if s.q == nil {
+		return nil
+	}
+	return s.q.RevokeOpenConnectorConnectionsForServiceAll(ctx, NormalizeSlug(service))
+}
+
+// DisconnectOpenConnectorForUser revokes a member's personal OpenConnector
+// mirror row by id, verifying the row belongs to that member first. Returns
+// composio.ErrConnectionNotFound when no such row exists.
+func (s *Service) DisconnectOpenConnectorForUser(ctx context.Context, ownerID, id pgtype.UUID) (db.OpenconnectorConnection, error) {
+	row, err := s.q.GetOpenConnectorConnectionForOwner(ctx, db.GetOpenConnectorConnectionForOwnerParams{ID: id, OwnerUserID: ownerID})
+	if err != nil {
+		if isNoRows(err) {
+			return db.OpenconnectorConnection{}, composiointeg.ErrConnectionNotFound
+		}
+		return db.OpenconnectorConnection{}, err
+	}
+	if row.Status == "revoked" {
+		return row, nil
+	}
+	if err := s.q.SetOpenConnectorConnectionStatus(ctx, db.SetOpenConnectorConnectionStatusParams{ID: row.ID, WorkspaceID: row.WorkspaceID, Status: "revoked"}); err != nil {
+		return row, fmt.Errorf("connectedapps: revoke openconnector account: %w", err)
+	}
+	row.Status = "revoked"
+	return row, nil
+}
+
 // account is the connected account one call acts through.
 type account struct {
 	scope              string
@@ -615,7 +775,8 @@ type account struct {
 	// cli marks a native CLI app account (e.g. lark_app_connection).
 	cli bool
 	// openconnector marks a self-hosted OpenConnector account; connectedAccountID
-	// is then the OpenConnector connection id and there is no local DB row.
+	// is then the OpenConnector connection id and connectionID the local
+	// openconnector_connection mirror row.
 	openconnector bool
 }
 
@@ -629,12 +790,8 @@ func (s *Service) resolveAccount(ctx context.Context, workspaceID, triggeredBy p
 		acct, _, err := s.resolveLarkAccount(ctx, workspaceID, triggeredBy, scope)
 		return acct, err
 	}
-	if s.openconnector != nil && s.openconnector.IsProvider(ctx, slug) {
-		conn, err := s.openconnector.ResolveAccount(ctx, NormalizeSlug(slug))
-		if err != nil {
-			return account{}, ErrAccountMissing
-		}
-		return account{scope: ScopeTeam, connectedAccountID: conn.ID, openconnector: true}, nil
+	if s.isOpenConnectorApp(ctx, slug) {
+		return s.resolveOpenConnectorAccount(ctx, workspaceID, triggeredBy, NormalizeSlug(slug), scope)
 	}
 	if scope == ScopeTeam {
 		team, err := s.activeTeamAccounts(ctx, workspaceID)
@@ -659,6 +816,36 @@ func (s *Service) resolveAccount(ctx context.Context, workspaceID, triggeredBy p
 		return account{}, ErrAccountMissing
 	}
 	return account{scope: ScopePersonal, connectedAccountID: row.ConnectedAccountID, composioUserID: row.ComposioUserID, connectionID: row.ID, owner: triggeredBy}, nil
+}
+
+// resolveOpenConnectorAccount finds the OpenConnector mirror row an app acts
+// as, honoring the same team/personal scope semantics as Composio. The
+// upstream connection id is the OC connection id; the local mirror row id backs
+// last-used tracking and disconnect.
+func (s *Service) resolveOpenConnectorAccount(ctx context.Context, workspaceID, triggeredBy pgtype.UUID, slug, scope string) (account, error) {
+	if scope == ScopeTeam {
+		team, err := s.activeOpenConnectorTeamAccounts(ctx, workspaceID)
+		if err != nil {
+			return account{}, err
+		}
+		row, ok := team[slug]
+		if !ok {
+			return account{}, ErrAccountMissing
+		}
+		return account{scope: ScopeTeam, connectedAccountID: row.ConnectionID, connectionID: row.ID, openconnector: true}, nil
+	}
+	if !triggeredBy.Valid {
+		return account{}, ErrAccountMissing
+	}
+	personal, err := s.activeOpenConnectorPersonalAccounts(ctx, workspaceID, triggeredBy)
+	if err != nil {
+		return account{}, err
+	}
+	row, ok := personal[slug]
+	if !ok {
+		return account{}, ErrAccountMissing
+	}
+	return account{scope: ScopePersonal, connectedAccountID: row.ConnectionID, connectionID: row.ID, owner: triggeredBy, openconnector: true}, nil
 }
 
 // accountRule returns the account owner's rule for one class, or "".
@@ -689,8 +876,10 @@ func (s *Service) touch(ctx context.Context, workspaceID pgtype.UUID, acct accou
 		return
 	}
 	if acct.openconnector {
-		// OpenConnector tracks its own last-used metadata; there is no local
-		// mirror row to touch in this first cut.
+		if !acct.connectionID.Valid {
+			return
+		}
+		_ = s.q.TouchOpenConnectorConnection(ctx, db.TouchOpenConnectorConnectionParams{ID: acct.connectionID, WorkspaceID: workspaceID})
 		return
 	}
 	if acct.scope == ScopeTeam {

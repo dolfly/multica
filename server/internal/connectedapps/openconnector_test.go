@@ -2,15 +2,10 @@ package connectedapps
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	openconnector "github.com/multica-ai/multica/server/internal/integrations/openconnector"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	ocsdk "github.com/multica-ai/multica/server/pkg/openconnector"
 )
 
 func TestOpenconnectorClass(t *testing.T) {
@@ -55,46 +50,35 @@ func TestIsOpenConnectorAppDisabledWhenNil(t *testing.T) {
 }
 
 // TestResolveAccountOpenconnector verifies the gateway resolves an
-// OpenConnector provider slug to its live connection through the channel.
+// OpenConnector provider slug to its local mirror row with scope-aware
+// ownership (DO-762): a team account resolves under ScopeTeam, and a personal
+// account under ScopePersonal, without reading the upstream live connection.
 func TestResolveAccountOpenconnector(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/v1/providers":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"success": true, "message": "OK",
-				"data": []map[string]any{{"service": "github", "displayName": "GitHub", "authTypes": []string{"oauth2"}}},
-				"meta": map[string]any{},
-			})
-		case "/v1/connections":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"success": true, "message": "OK",
-				"data": []map[string]any{{"id": "conn-1", "service": "github", "status": "active"}},
-				"meta": map[string]any{},
-			})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
+	ws := uuidN(1)
+	owner := uuidN(3)
+	stub := &ocMirrorDB{
+		team: []db.OpenconnectorConnection{
+			{ID: uuidN(2), WorkspaceID: ws, Service: "github", ConnectionID: "conn-team", Status: "active"},
+		},
+		personal: []db.OpenconnectorConnection{
+			{ID: uuidN(4), WorkspaceID: ws, OwnerUserID: owner, Service: "github", ConnectionID: "conn-personal", Status: "active"},
+		},
+	}
+	svc := newOCScopeService(t, stub)
 
-	client, err := ocsdk.NewClient(ocsdk.Options{BaseURL: srv.URL, RuntimeToken: "oct_runtime", AdminToken: "admin"})
+	team, err := svc.resolveAccount(context.Background(), ws, pgtype.UUID{}, "github", ScopeTeam)
 	if err != nil {
-		t.Fatalf("NewClient: %v", err)
+		t.Fatalf("resolveAccount team: %v", err)
 	}
-	oc, err := openconnector.NewService(client, openconnector.Config{
-		StateSecret: []byte("secret"), CallbackBaseURL: "https://api.example.com",
-	})
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
+	if !team.openconnector || team.connectedAccountID != "conn-team" || team.scope != ScopeTeam {
+		t.Fatalf("team account = %+v", team)
 	}
-	svc := &Service{openconnector: oc}
 
-	acct, err := svc.resolveAccount(context.Background(), pgtype.UUID{}, pgtype.UUID{}, "github", ScopePersonal)
+	personal, err := svc.resolveAccount(context.Background(), ws, owner, "github", ScopePersonal)
 	if err != nil {
-		t.Fatalf("resolveAccount: %v", err)
+		t.Fatalf("resolveAccount personal: %v", err)
 	}
-	if !acct.openconnector || acct.connectedAccountID != "conn-1" || acct.scope != ScopeTeam {
-		t.Fatalf("account = %+v", acct)
+	if !personal.openconnector || personal.connectedAccountID != "conn-personal" || personal.scope != ScopePersonal {
+		t.Fatalf("personal account = %+v", personal)
 	}
 }

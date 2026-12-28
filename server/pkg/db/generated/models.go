@@ -1885,6 +1885,21 @@ type NotificationPreference struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+type OpenconnectorConnection struct {
+	ID           pgtype.UUID        `json:"id"`
+	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+	OwnerUserID  pgtype.UUID        `json:"owner_user_id"`
+	Service      string             `json:"service"`
+	ConnectionID string             `json:"connection_id"`
+	DisplayName  string             `json:"display_name"`
+	Status       string             `json:"status"`
+	ConnectedBy  pgtype.UUID        `json:"connected_by"`
+	ConnectedAt  pgtype.Timestamptz `json:"connected_at"`
+	LastUsedAt   pgtype.Timestamptz `json:"last_used_at"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+}
+
 type PersonalAccessToken struct {
 	ID          pgtype.UUID        `json:"id"`
 	UserID      pgtype.UUID        `json:"user_id"`

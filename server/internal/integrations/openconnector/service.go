@@ -5,11 +5,11 @@
 // providers, list actions, and execute them.
 //
 // It composes *sdk.Client through the SDK interface so tests can drop in a
-// fake. Unlike the Composio integration, OpenConnector is single-tenant and
-// is itself the source of truth for connections, so there is no local DB
-// mirror in this first cut — connection state is read live from
-// GET /v1/connections. A local mirror can be added later if reads become
-// hot or the upstream becomes slow.
+// fake. OpenConnector is single-tenant and is itself the source of truth for
+// connections: this service reads connection state live from GET /v1/connections
+// and carries the scope/owner attribution of a connect handshake in the signed
+// state. The Connected Apps service owns the local DB mirror
+// (openconnector_connection), written from the attribution this service returns.
 package openconnector
 
 import (
@@ -141,10 +141,30 @@ func NewService(client SDK, cfg Config) (*Service, error) {
 	}, nil
 }
 
+// Scope values for a connection's authorization scope in Multica's unified
+// Connected Apps model (DO-762): the workspace's team account, or a member's
+// personal account. They match connectedapps.ScopeTeam / ScopePersonal.
+const (
+	ScopeTeam     = "team"
+	ScopePersonal = "personal"
+)
+
+// Attribution names where an OpenConnector connection belongs once connected:
+// the workspace's team account, or a member's personal account. It is carried
+// in the signed connect-state so the public OAuth callback can write the
+// connection's local mirror without a session.
+type Attribution struct {
+	Scope       string // ScopeTeam | ScopePersonal
+	WorkspaceID string // always set
+	OwnerUserID string // set for ScopePersonal
+	ActorID     string // the member who connected it
+}
+
 // BeginConnect validates the service, starts an OpenConnector OAuth
 // authorization request, and returns the authorization URL the caller should
-// redirect the user's browser to.
-func (s *Service) BeginConnect(ctx context.Context, service, returnTo string, desktop bool) (string, error) {
+// redirect the user's browser to. attr is sealed into the signed state so the
+// callback knows which scope and owner the connection belongs to.
+func (s *Service) BeginConnect(ctx context.Context, service, returnTo string, desktop bool, attr Attribution) (string, error) {
 	slug := normalizeService(service)
 	if slug == "" {
 		return "", ErrProviderNotSupported
@@ -154,10 +174,14 @@ func (s *Service) BeginConnect(ctx context.Context, service, returnTo string, de
 	}
 
 	claims := stateClaims{
-		Service:  slug,
-		ReturnTo: returnTo,
-		Desktop:  desktop,
-		Exp:      s.now().Add(s.stateTTL).Unix(),
+		Service:     slug,
+		ReturnTo:    returnTo,
+		Desktop:     desktop,
+		Scope:       attr.Scope,
+		WorkspaceID: attr.WorkspaceID,
+		OwnerUserID: attr.OwnerUserID,
+		ActorID:     attr.ActorID,
+		Exp:         s.now().Add(s.stateTTL).Unix(),
 	}
 	state, err := signState(s.secret, claims)
 	if err != nil {
@@ -191,6 +215,9 @@ type CallbackResult struct {
 	ReturnTo     string
 	Desktop      bool
 	ConnectionID string
+	// Attribution is the scope/owner the connect handshake was started with,
+	// recovered from the signed state so the handler can write the mirror.
+	Attribution Attribution
 }
 
 // CompleteCallback verifies the signed state and resolves the OAuth
@@ -204,6 +231,12 @@ func (s *Service) CompleteCallback(ctx context.Context, state, status string) (C
 		Service:  claims.Service,
 		ReturnTo: claims.ReturnTo,
 		Desktop:  claims.Desktop,
+		Attribution: Attribution{
+			Scope:       claims.Scope,
+			WorkspaceID: claims.WorkspaceID,
+			OwnerUserID: claims.OwnerUserID,
+			ActorID:     claims.ActorID,
+		},
 	}
 	if !strings.EqualFold(strings.TrimSpace(status), "success") {
 		return result, ErrConnectNotSuccessful

@@ -270,6 +270,16 @@ func (h *Handler) GetAppsOverview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list personal accounts")
 		return
 	}
+	ocTeam, err := h.openConnectorConnections(r, connectedapps.ScopeTeam, workspaceID, workspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list team accounts")
+		return
+	}
+	ocPersonal, err := h.openConnectorConnections(r, connectedapps.ScopePersonal, workspaceID, member.UserID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list personal accounts")
+		return
+	}
 	agentApps, err := h.Queries.ListAgentAppsInWorkspace(ctx, workspaceID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list agent apps")
@@ -280,14 +290,17 @@ func (h *Handler) GetAppsOverview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list team account requests")
 		return
 	}
-	teamRows := make([]AppConnectionResponse, 0, len(team)+len(remoteTeam))
+	teamRows := make([]AppConnectionResponse, 0, len(team)+len(remoteTeam)+len(ocTeam))
 	for _, row := range team {
 		teamRows = append(teamRows, connectionFromTeam(row))
 	}
 	for _, row := range remoteTeam {
 		teamRows = append(teamRows, connectionFromRemote(row))
 	}
-	personalRows := make([]AppConnectionResponse, 0, len(personal)+len(remotePersonal)+len(larkPersonal))
+	for _, row := range ocTeam {
+		teamRows = append(teamRows, connectionFromOpenConnector(row))
+	}
+	personalRows := make([]AppConnectionResponse, 0, len(personal)+len(remotePersonal)+len(larkPersonal)+len(ocPersonal))
 	for _, row := range personal {
 		personalRows = append(personalRows, connectionFromPersonal(row))
 	}
@@ -296,6 +309,9 @@ func (h *Handler) GetAppsOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, row := range larkPersonal {
 		personalRows = append(personalRows, connectionFromLark(row))
+	}
+	for _, row := range ocPersonal {
+		personalRows = append(personalRows, connectionFromOpenConnector(row))
 	}
 	slugs := make([]string, 0, len(teamRows)+len(personalRows))
 	for _, row := range teamRows {
@@ -656,12 +672,17 @@ func (h *Handler) DisconnectTeamApp(w http.ResponseWriter, r *http.Request) {
 	}
 	slug := ""
 	row, err := h.Composio.DisconnectTeam(r.Context(), workspaceID, id)
-	if errors.Is(err, composio.ErrConnectionNotFound) {
-		var remoteRow db.RemoteAppConnection
-		remoteRow, err = h.ConnectedApps.DisconnectRemote(r.Context(), id, connectedapps.ScopeTeam, workspaceID)
-		slug = remoteRow.AppSlug
-	} else {
+	if err == nil {
 		slug = row.ToolkitSlug
+	} else if errors.Is(err, composio.ErrConnectionNotFound) {
+		var ocRow db.OpenconnectorConnection
+		if ocRow, err = h.ConnectedApps.DisconnectOpenConnector(r.Context(), workspaceID, id); err == nil {
+			slug = ocRow.Service
+		} else if errors.Is(err, composio.ErrConnectionNotFound) {
+			var remoteRow db.RemoteAppConnection
+			remoteRow, err = h.ConnectedApps.DisconnectRemote(r.Context(), id, connectedapps.ScopeTeam, workspaceID)
+			slug = remoteRow.AppSlug
+		}
 	}
 	if errors.Is(err, composio.ErrConnectionNotFound) {
 		writeError(w, http.StatusNotFound, "connection not found")
