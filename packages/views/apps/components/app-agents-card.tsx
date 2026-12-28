@@ -132,6 +132,7 @@ function AgentAppRow({
   const sourceItems = {
     team: t(($) => $.connected_apps.app_page.source_team),
     personal: t(($) => $.connected_apps.app_page.source_personal),
+    none: t(($) => $.connected_apps.app_page.source_none),
   };
 
   // The switch and source show the new value at once (the mutation writes it
@@ -157,10 +158,17 @@ function AgentAppRow({
           {current && isCLI ? (
             <span className="text-caption text-muted-foreground">{sourceItems[current.account_scope]}</span>
           ) : current ? (
-            <Select
+            <Select<AppAccountScope | "none">
               items={sourceItems}
               value={current.account_scope}
-              onValueChange={(value) => value && value !== current.account_scope && save(value as AppAccountScope)}
+              onValueChange={(value) => {
+                if (!value) return;
+                if (value === "none") {
+                  save(null);
+                  return;
+                }
+                if (value !== current.account_scope) save(value);
+              }}
               disabled={disabled}
             >
               <SelectTrigger
@@ -176,6 +184,9 @@ function AgentAppRow({
                 </SelectItem>
                 <SelectItem value="personal" disabled={teamLocked}>
                   {sourceItems.personal}
+                </SelectItem>
+                <SelectItem value="none">
+                  {sourceItems.none}
                 </SelectItem>
               </SelectContent>
             </Select>

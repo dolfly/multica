@@ -2449,6 +2449,7 @@
       "source_label": "{{agent}} が {{app}} で使うアカウント",
       "source_team": "チームアカウント",
       "source_personal": "実行を開始した人",
+      "source_none": "使用しない",
       "not_using": "{{app}} を使用しない",
       "enable": "{{agent}} に {{app}} の使用を許可",
       "team_admin_only": "チームアカウントのアクセスを変更できるのはワークスペース管理者のみです。",

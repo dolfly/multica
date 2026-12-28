@@ -2471,6 +2471,7 @@
       "source_label": "Compte que {{agent}} utilise pour {{app}}",
       "source_team": "Compte d'équipe",
       "source_personal": "La personne qui lance l'exécution",
+      "source_none": "N'utilise pas",
       "not_using": "N'utilise pas {{app}}",
       "enable": "Autoriser {{agent}} à utiliser {{app}}",
       "team_admin_only": "Seuls les admins de l'espace peuvent modifier l'accès au compte d'équipe.",

@@ -2449,6 +2449,7 @@
       "source_label": "{{agent}} 使用 {{app}} 時用的帳號",
       "source_team": "團隊帳號",
       "source_personal": "發起執行的人",
+      "source_none": "不使用",
       "not_using": "不使用 {{app}}",
       "enable": "允許 {{agent}} 使用 {{app}}",
       "team_admin_only": "只有工作區管理員可以修改團隊帳號的使用權限。",

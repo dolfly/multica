@@ -2471,6 +2471,7 @@
       "source_label": "Account {{agent}} uses for {{app}}",
       "source_team": "Team account",
       "source_personal": "Whoever starts the run",
+      "source_none": "Not using",
       "not_using": "Not using {{app}}",
       "enable": "Let {{agent}} use {{app}}",
       "team_admin_only": "Only workspace admins can change team account access.",

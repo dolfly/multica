@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
@@ -150,6 +150,23 @@ describe("AppDetailPage", () => {
     renderPage();
     await waitFor(() => expect(agentSwitch("Mine")).not.toHaveAttribute("aria-disabled", "true"));
     await user.click(agentSwitch("Mine"));
+    await waitFor(() => expect(api.updateAgentApps).toHaveBeenCalledWith("mine", {
+      apps: [{ toolkit_slug: "gmail", account_scope: "personal", level: "read" }],
+    }));
+    await waitFor(() => expect(agentSwitch("Mine")).not.toBeChecked());
+  });
+
+  it("withdraws an agent through the account dropdown's not-using option", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(agentSwitch("Mine")).not.toHaveAttribute("aria-disabled", "true"));
+    // Base UI's Select opens on `mousedown` (floating-ui `useClick` with
+    // `event: "mousedown"`); userEvent's full pointer sequence does not leave
+    // this popup open inside the `display: contents` row, so dispatch the open
+    // signal directly.
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Account Mine uses for Notion" }));
+    const option = await screen.findByRole("option", { name: "Not using" });
+    await user.click(option);
     await waitFor(() => expect(api.updateAgentApps).toHaveBeenCalledWith("mine", {
       apps: [{ toolkit_slug: "gmail", account_scope: "personal", level: "read" }],
     }));

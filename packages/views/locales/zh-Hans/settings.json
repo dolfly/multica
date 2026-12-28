@@ -2449,6 +2449,7 @@
       "source_label": "{{agent}} 使用 {{app}} 时用的账号",
       "source_team": "团队账号",
       "source_personal": "发起运行的人",
+      "source_none": "不使用",
       "not_using": "不使用 {{app}}",
       "enable": "允许 {{agent}} 使用 {{app}}",
       "team_admin_only": "只有工作区管理员可以修改团队账号的使用权限。",

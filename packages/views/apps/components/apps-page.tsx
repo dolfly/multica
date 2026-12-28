@@ -21,7 +21,6 @@ import { isImeComposing } from "@multica/core/utils";
 import { ConnectAppDialog } from "../../common/connect-app-dialog";
 import { SavedAppRestriction } from "../../common/saved-app-restriction";
 import { useComposioAvailable } from "../../common/use-composio-available";
-import { useOpenConnectorAvailable } from "../../common/use-openconnector-available";
 import { InfiniteScrollSentinel } from "../../issues/components/infinite-scroll-sentinel";
 import { CollectionPageState } from "../../layout/collection-page";
 import { CollapsedNavTrigger, PageHeader } from "../../layout/page-header";
@@ -38,7 +37,6 @@ import { buildAppDirectory, matchesAppSearch, type DirectoryApp } from "../lib/d
 import { AccountsList, useAccountRows } from "./accounts-list";
 import { AppCardSkeleton } from "./app-card";
 import { DirectoryCard, SetUpCard, type DirectoryCardHandlers } from "./directory-card";
-import { OpenConnectorPanel } from "./openconnector-panel";
 
 const TABS = ["in_use", "attention", "accounts", "all"] as const;
 type DirectoryTab = (typeof TABS)[number];
@@ -97,7 +95,6 @@ function AppsDirectory() {
   const teamAccess = useTeamAppAccess(overview.data);
   const catalog = useQuery(appCatalogOptions(wsId));
   const viewerOverview = useViewerAppsOverview(wsId, overview.data);
-  const openConnectorAvailable = useOpenConnectorAvailable();
   const restore = useRestoreAppAccess();
   const requestTeam = useRequestTeamApp();
   const withdrawTeam = useDismissTeamAppRequests();
@@ -188,6 +185,11 @@ function AppsDirectory() {
 
   const loaded = directory && viewerOverview ? { directory, viewerOverview } : null;
   const needle = query.trim().toLowerCase();
+  // Searching is global: with a needle on an in-use/attention tab, the view
+  // auto-switches to the whole catalog so the grid never says "no matches"
+  // while the "All apps" count suggests hits (DO-753 D3).
+  const effectiveTab: DirectoryTab =
+    needle && (tab === "in_use" || tab === "attention") ? "all" : tab;
   const matches = (app: DirectoryApp) =>
     matchesAppSearch(app, query) || !!categoryLabel.entry(app.entry)?.toLowerCase().includes(needle);
   const matchesAccount = (name: string) => !needle || name.toLowerCase().includes(needle);
@@ -209,7 +211,14 @@ function AppsDirectory() {
   const inCategory = (app: DirectoryApp) =>
     category === CURATED ? !!app.entry?.curated : categories.categoryOf.get(app.slug) === category;
   const curatedCount = all.filter((app) => app.entry?.curated).length;
-  const list = tab === "in_use" ? inUse : tab === "attention" ? attention : category ? all.filter(inCategory) : all;
+  const list =
+    effectiveTab === "in_use"
+      ? inUse
+      : effectiveTab === "attention"
+        ? attention
+        : category
+          ? all.filter(inCategory)
+          : all;
   const pageKey = `${tab}|${category ?? ""}|${needle}`;
   const limit = page.key === pageKey ? page.limit : PAGE_SIZE;
 
@@ -248,7 +257,7 @@ function AppsDirectory() {
     if (count === 0 && category !== group.key) return [];
     return [{ key: group.key, tab: "all" as const, category: group.key, label: categoryLabel.group(group), count: <PanelCount value={count} /> }];
   });
-  const isActive = (view: (typeof views)[number]) => view.tab === tab && (tab !== "all" || view.category === category);
+  const isActive = (view: (typeof views)[number]) => view.tab === effectiveTab && (effectiveTab !== "all" || view.category === category);
   const activeView = [...views, ...catalogViews, ...categoryViews].find(isActive);
 
   const viewTitle =
@@ -262,7 +271,7 @@ function AppsDirectory() {
     ));
   const ViewIcon = activeView?.icon ?? LayoutGrid;
   const viewCount =
-    !loaded || tab === "accounts" ? null : tab === "all" && !catalogReady ? (
+    !loaded || effectiveTab === "accounts" ? null : effectiveTab === "all" && !catalogReady ? (
       catalogPending ? <Skeleton aria-hidden="true" className="h-3 w-6" /> : null
     ) : (
       <span className="text-caption text-muted-foreground tabular-nums">{list.length}</span>
@@ -284,20 +293,20 @@ function AppsDirectory() {
 
   const emptyText = needle
     ? t(($) => $.connected_apps.hub.no_matches)
-    : tab === "attention"
+    : effectiveTab === "attention"
       ? t(($) => $.connected_apps.hub.empty_attention)
-      : tab === "in_use"
+      : effectiveTab === "in_use"
         ? t(($) => $.connected_apps.hub.empty_in_use)
         : t(($) => $.connected_apps.add.empty);
 
   let content: ReactNode;
   if (!loaded) {
     content = <CardGridSkeleton count={6} />;
-  } else if (tab === "accounts") {
+  } else if (effectiveTab === "accounts") {
     content = <AccountsList overview={loaded.viewerOverview} rows={accountRows} matches={matchesAccount} />;
-  } else if (tab === "all" && catalog.isError && !catalogReady) {
+  } else if (effectiveTab === "all" && catalog.isError && !catalogReady) {
     content = <CatalogFailed onRetry={() => catalog.refetch()} />;
-  } else if (tab === "all" && !catalogReady) {
+  } else if (effectiveTab === "all" && !catalogReady) {
     content = <CardGridSkeleton count={12} />;
   } else {
     const namePending = (app: DirectoryApp) => catalogPending && !app.entry;
@@ -429,12 +438,11 @@ function AppsDirectory() {
                 onRestore={loaded.viewerOverview.can_manage ? () => restore.mutateAsync({ catalog: true }) : undefined}
               />
             )}
-            {tab === "in_use" && (
+            {effectiveTab === "in_use" && (
               <p className="text-body text-muted-foreground">
                 {t(($) => $.connected_apps.hub.description, { workspace: workspaceName })}
               </p>
             )}
-            {tab === "in_use" && openConnectorAvailable && <OpenConnectorPanel />}
             {content}
             {showPopular && (catalogPending || loaded.directory.popular.length > 0) && (
               <section className="space-y-3">

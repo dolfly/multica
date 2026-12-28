@@ -32,10 +32,6 @@ vi.mock("@multica/core/auth", () => {
 });
 const composio = vi.hoisted(() => ({ available: true }));
 vi.mock("../../common/use-composio-available", () => ({ useComposioAvailable: () => composio.available }));
-const openconnector = vi.hoisted(() => ({ available: false }));
-vi.mock("../../common/use-openconnector-available", () => ({
-  useOpenConnectorAvailable: () => openconnector.available,
-}));
 
 let overview: AppsOverview;
 const nav = { search: "" };
@@ -159,6 +155,17 @@ describe("AppsPage", () => {
     // The navigation counts what the search leaves.
     expect(navLink(/^All apps/)).toHaveTextContent(/1$/);
     expect(navLink(/^In use/)).not.toHaveTextContent(/\d/);
+  });
+
+  it("searches the whole catalog from the in-use tab", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("link", { name: "Gmail" });
+    await user.type(screen.getByRole("searchbox", { name: "Search apps" }), "linear");
+    // Linear is in the catalog but not in use; the grid shows it anyway rather
+    // than the empty "no matches" state while the catalog counts suggest a hit.
+    expect(await within(firstGrid()).findByRole("link", { name: "Linear" })).toBeInTheDocument();
+    expect(within(firstGrid()).getAllByRole("link").map((l) => l.textContent)).toEqual(["Linear"]);
   });
 
   it("narrows All apps to a category from the URL and names how each app connects", async () => {
