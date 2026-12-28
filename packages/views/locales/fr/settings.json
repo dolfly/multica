@@ -2619,7 +2619,16 @@
       "category_all": "All categories",
       "category_label": "Filter by category",
       "other": "Other",
-      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow."
+      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow.",
+      "toast_connected": "{{app}} connecté via votre passerelle.",
+      "channel_choice_title": "Se connecter via",
+      "channel_choice_description": "Cette application est disponible via les deux canaux. Choisissez où Multica la connecte.",
+      "channel_composio": "Applications hébergées",
+      "channel_openconnector": "Passerelle auto-hébergée",
+      "key_label": "Clé API",
+      "key_placeholder": "Collez votre clé API {{app}}",
+      "key_hint": "Stockée chiffrée sur le serveur Multica et utilisée uniquement par les agents que vous autorisez.",
+      "key_continue": "Se connecter avec la clé"
     }
   },
   "voice_input": {

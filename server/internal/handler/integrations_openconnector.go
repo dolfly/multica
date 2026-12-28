@@ -40,6 +40,13 @@ type OpenConnectorConnectionResponse struct {
 	DisplayName string `json:"display_name"`
 }
 
+// OpenConnectorConnectAPIKeyRequest is the POST /connect/api-key body.
+type OpenConnectorConnectAPIKeyRequest struct {
+	Service string            `json:"service"`
+	APIKey  string            `json:"api_key"`
+	Extra   map[string]string `json:"extra,omitempty"`
+}
+
 // OpenConnectorProviderResponse is the wire shape for one connectable app.
 type OpenConnectorProviderResponse struct {
 	Slug          string `json:"slug"`
@@ -90,6 +97,57 @@ func (h *Handler) OpenConnectorConnectInit(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, OpenConnectorConnectInitResponse{RedirectURL: redirectURL})
+}
+
+// OpenConnectorConnectAPIKey (POST
+// /api/integrations/openconnector/connect/api-key) connects a key-typed
+// provider with a member-supplied API key. Key providers cannot start an OAuth
+// flow, so this is their only connect path inside Multica.
+func (h *Handler) OpenConnectorConnectAPIKey(w http.ResponseWriter, r *http.Request) {
+	if h.OpenConnector == nil {
+		writeFeatureDisabled(w, "openconnector_not_configured", "openconnector integration not configured")
+		return
+	}
+	var req OpenConnectorConnectAPIKeyRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if strings.TrimSpace(req.Service) == "" {
+		writeError(w, http.StatusBadRequest, "service is required")
+		return
+	}
+	if req.APIKey == "" {
+		writeError(w, http.StatusBadRequest, "api_key is required")
+		return
+	}
+	conn, err := h.OpenConnector.ConnectAPIKey(r.Context(), req.Service, req.APIKey, req.Extra)
+	if err != nil {
+		if errors.Is(err, openconnector.ErrProviderNotSupported) {
+			writeError(w, http.StatusBadRequest, "provider not supported")
+			return
+		}
+		var apiErr *openconnectorsdk.APIError
+		if errors.As(err, &apiErr) {
+			status, msg := http.StatusBadRequest, apiErr.Message
+			if apiErr.HTTPStatus >= 500 {
+				status = http.StatusBadGateway
+			}
+			if msg == "" {
+				msg = "openconnector rejected the key"
+			}
+			writeError(w, status, msg)
+			return
+		}
+		writeError(w, http.StatusBadGateway, "failed to connect openconnector provider with api key")
+		return
+	}
+	writeJSON(w, http.StatusOK, OpenConnectorConnectionResponse{
+		ID:          conn.ID,
+		Service:     conn.Service,
+		Status:      conn.Status,
+		DisplayName: conn.DisplayName,
+	})
 }
 
 // OpenConnectorCallback (GET /api/integrations/openconnector/callback) is the

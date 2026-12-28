@@ -357,6 +357,8 @@ export type {
   AppsOverview,
   AppCatalogEntry,
   AppCatalogResponse,
+  AppChannelName,
+  AppChannelEntry,
   AppRule,
   AppToolCall,
   AppCallOutcome,

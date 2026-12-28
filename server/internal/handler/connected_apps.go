@@ -17,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/integrations/composio"
+	"github.com/multica-ai/multica/server/internal/integrations/openconnector"
 	"github.com/multica-ai/multica/server/internal/logger"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -83,8 +84,12 @@ type AppCatalogEntry struct {
 	// ConnectMethod is "oauth" or "key" (the member enters an API key or
 	// token); empty for apps that are not Composio toolkits.
 	ConnectMethod string `json:"connect_method,omitempty"`
-	// Provider identifies non-Composio backends ("multica_remote", "multica_cli").
+	// Provider identifies non-Composio backends ("multica_remote", "multica_cli",
+	// "openconnector").
 	Provider string `json:"provider,omitempty"`
+	// Channels lists the connect channels this app offers, in preference
+	// order. Empty means the default Composio channel.
+	Channels []connectedapps.AppChannel `json:"channels,omitempty"`
 	// Allowed is false only in the admin's full view (?view=all) for apps
 	// the workspace catalog leaves out.
 	Allowed bool `json:"allowed"`
@@ -386,7 +391,38 @@ func (h *Handler) ListAppCatalog(w http.ResponseWriter, r *http.Request) {
 	catalog := h.ConnectedApps.Catalog(r.Context(), workspaceID)
 	remoteApps := h.ConnectedApps.RemoteApps()
 	cliApps := h.ConnectedApps.CLIApps()
-	out := make([]AppCatalogEntry, 0, len(remoteApps)+len(cliApps)+len(toolkits))
+
+	// The unified directory (DO-753-B) folds OpenConnector providers into the
+	// same catalog as Composio toolkits. Each side contributes a channel map
+	// (slug → connect method); a side that is off (or its read failed) simply
+	// contributes nothing, so it only loses its exclusive apps.
+	composioBySlug := make(map[string]string, len(toolkits))
+	for _, tk := range toolkits {
+		slug := connectedapps.NormalizeSlug(tk.Slug)
+		if slug == "" {
+			continue
+		}
+		composioBySlug[slug] = tk.ConnectMethod
+	}
+	ocBySlug := make(map[string]string)
+	var ocApps []openconnector.AppView
+	if h.OpenConnector != nil {
+		ocApps, err = h.OpenConnector.ListApps(r.Context())
+		if err != nil {
+			// Degrade to the Composio-only directory rather than 502 the page.
+			slog.Warn("openconnector apps catalog failed; serving composio-only", append(logger.RequestAttrs(r), "error", err)...)
+			ocApps = nil
+		}
+		for _, p := range ocApps {
+			slug := connectedapps.NormalizeSlug(p.Slug)
+			if slug == "" {
+				continue
+			}
+			ocBySlug[slug] = p.ConnectMethod
+		}
+	}
+
+	out := make([]AppCatalogEntry, 0, len(remoteApps)+len(cliApps)+len(toolkits)+len(ocApps))
 	for _, app := range remoteApps {
 		allowed := catalog.Allows(app.Slug)
 		if !allowed && !viewAll {
@@ -423,7 +459,38 @@ func (h *Handler) ListAppCatalog(w http.ResponseWriter, r *http.Request) {
 		}
 		entry := AppCatalogEntry{
 			Slug: slug, Name: tk.Name, Logo: tk.LogoURL, Category: tk.Category, CategoryID: tk.CategoryID,
-			ConnectMethod: tk.ConnectMethod, Allowed: allowed,
+			ConnectMethod: tk.ConnectMethod, Channels: connectedapps.RouteChannels(slug, composioBySlug, ocBySlug), Allowed: allowed,
+		}
+		if app, ok := connectedapps.Curated(slug); ok {
+			entry.Curated, entry.RecommendedScope = true, app.Scope
+		}
+		out = append(out, entry)
+	}
+	// OpenConnector-only providers: apps the self-hosted gateway offers that
+	// Composio does not. Native remote/CLI apps keep precedence on slug
+	// collisions.
+	for _, p := range ocApps {
+		slug := connectedapps.NormalizeSlug(p.Slug)
+		if slug == "" {
+			continue
+		}
+		if _, isComposio := composioBySlug[slug]; isComposio {
+			continue
+		}
+		if _, remote := h.ConnectedApps.RemoteApp(slug); remote {
+			continue
+		}
+		if h.ConnectedApps.IsCLIApp(slug) {
+			continue
+		}
+		allowed := catalog.Allows(slug)
+		if !allowed && !viewAll {
+			continue
+		}
+		entry := AppCatalogEntry{
+			Slug: slug, Name: p.Name, Category: p.Category,
+			ConnectMethod: p.ConnectMethod, Provider: connectedapps.ChannelOpenConnector,
+			Channels: connectedapps.RouteChannels(slug, composioBySlug, ocBySlug), Allowed: allowed,
 		}
 		if app, ok := connectedapps.Curated(slug); ok {
 			entry.Curated, entry.RecommendedScope = true, app.Scope

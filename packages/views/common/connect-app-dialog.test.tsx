@@ -1,19 +1,24 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enSettings from "../locales/en/settings.json";
 import enBilling from "../locales/en/billing.json";
 
-const { mockConnectApp, mockOpenExternal, platformState } = vi.hoisted(() => ({
+const { mockConnectApp, mockOpenExternal, mockOpenConnectorConnectInit, mockOpenConnectorConnectAPIKey, platformState } = vi.hoisted(() => ({
   mockConnectApp: vi.fn(),
   mockOpenExternal: vi.fn(),
+  mockOpenConnectorConnectInit: vi.fn(),
+  mockOpenConnectorConnectAPIKey: vi.fn(),
   platformState: { desktop: false },
 }));
 
 vi.mock("@multica/core/api", () => ({
   api: {
     connectApp: mockConnectApp,
+    openConnectorConnectInit: mockOpenConnectorConnectInit,
+    openConnectorConnectAPIKey: mockOpenConnectorConnectAPIKey,
     getAppsOverview: vi.fn().mockResolvedValue({
       catalog_mode: "all",
       allowed_toolkits: [],
@@ -57,7 +62,7 @@ vi.mock("../platform", () => ({
 
 import { ConnectAppDialog } from "./connect-app-dialog";
 
-function renderDialog(onOpenChange = vi.fn()) {
+function renderDialog(onOpenChange = vi.fn(), props: Partial<Parameters<typeof ConnectAppDialog>[0]> = {}) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -73,6 +78,7 @@ function renderDialog(onOpenChange = vi.fn()) {
           scope="personal"
           slug="gmail"
           name="Gmail"
+          {...props}
         />
       </I18nProvider>
     </QueryClientProvider>,
@@ -114,5 +120,49 @@ describe("ConnectAppDialog", () => {
       webTarget: "same-tab",
     });
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("connects a key-typed OpenConnector app with an inline API key", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    mockOpenConnectorConnectAPIKey.mockResolvedValue({ id: "c1", service: "openweather", status: "active" });
+    renderDialog(onOpenChange, {
+      slug: "openweather",
+      name: "OpenWeather",
+      channels: [{ channel: "openconnector", connect_method: "key" }],
+    });
+
+    await user.type(screen.getByLabelText(enSettings.connected_apps.openconnector.key_label), "ow-secret");
+    await user.click(screen.getByRole("button", { name: enSettings.connected_apps.openconnector.key_continue }));
+
+    await waitFor(() => {
+      expect(mockOpenConnectorConnectAPIKey).toHaveBeenCalledWith("openweather", "ow-secret");
+    });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("routes a dual-channel app through the OpenConnector OAuth flow when chosen", async () => {
+    mockOpenConnectorConnectInit.mockResolvedValue({ redirect_url: "https://oc.example.test/oauth" });
+    renderDialog(vi.fn(), {
+      slug: "github",
+      name: "GitHub",
+      channels: [
+        { channel: "composio", connect_method: "oauth" },
+        { channel: "openconnector", connect_method: "oauth" },
+      ],
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Self-hosted gateway/ }));
+    fireEvent.click(screen.getByRole("button", { name: enSettings.connected_apps.disclosure.continue }));
+
+    await waitFor(() => {
+      expect(mockOpenConnectorConnectInit).toHaveBeenCalledWith("github", {
+        returnTo: "/acme/apps",
+        desktop: false,
+      });
+    });
+    expect(mockOpenExternal).toHaveBeenCalledWith("https://oc.example.test/oauth", {
+      webTarget: "same-tab",
+    });
   });
 });

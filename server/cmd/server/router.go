@@ -2584,6 +2584,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Route("/api/integrations/openconnector", func(r chi.Router) {
 			r.Use(handler.RequireHumanActor)
 			r.Post("/connect/init", h.OpenConnectorConnectInit)
+			r.Post("/connect/api-key", h.OpenConnectorConnectAPIKey)
 			r.Get("/providers", h.ListOpenConnectorProviders)
 			r.Get("/connections", h.ListOpenConnectorConnections)
 			r.Delete("/connections/{service}", h.DeleteOpenConnectorConnection)

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { FEATURE_LOCKED_CODE, workspaceFeatureKeys } from "@multica/core/billing";
 import { connectedAppsKeys } from "@multica/core/connected-apps";
+import { openConnectorKeys } from "@multica/core/openconnector";
 import { useT } from "../../i18n";
 import { useNavigation } from "../../navigation";
 import { isDesktopShell } from "../../platform";
@@ -49,6 +50,9 @@ export function useAppConnectReturn({ tab }: { tab?: string } = {}) {
     if (connected) {
       toast.success(t(($) => $.connected_apps.toast_connected));
       void qc.invalidateQueries({ queryKey: connectedAppsKeys.all(wsId) });
+      // An OpenConnector OAuth connect returns through the same param; refresh
+      // the gateway's connection list too.
+      void qc.invalidateQueries({ queryKey: openConnectorKeys.connections() });
     } else if (locked) {
       toast.error(tBilling(($) => $.paid_feature.locked_error));
       void qc.invalidateQueries({ queryKey: workspaceFeatureKeys.all(wsId) });
@@ -72,6 +76,7 @@ export function useAppConnectReturn({ tab }: { tab?: string } = {}) {
     const refresh = () => {
       void qc.invalidateQueries({ queryKey: connectedAppsKeys.overview(wsId) });
       void qc.invalidateQueries({ queryKey: connectedAppsKeys.myPendingRequests(wsId) });
+      void qc.invalidateQueries({ queryKey: openConnectorKeys.connections() });
     };
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);

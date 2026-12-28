@@ -2596,7 +2596,16 @@
       "category_all": "全部分類",
       "category_label": "按分類篩選",
       "other": "其他",
-      "showing": "顯示 {{shown}} / {{total}}，搜尋或選分類以縮小範圍。"
+      "showing": "顯示 {{shown}} / {{total}}，搜尋或選分類以縮小範圍。",
+      "toast_connected": "已透過自建閘道連線 {{app}}。",
+      "channel_choice_title": "透過哪一側連線",
+      "channel_choice_description": "此應用兩條通道皆可用，請選擇 Multica 從哪一側連線。",
+      "channel_composio": "託管應用",
+      "channel_openconnector": "自建閘道",
+      "key_label": "API 金鑰",
+      "key_placeholder": "貼上 {{app}} 的 API 金鑰",
+      "key_hint": "金鑰加密儲存在 Multica 伺服器上，僅由你授權的智能體使用。",
+      "key_continue": "使用金鑰連線"
     }
   },
   "voice_input": {

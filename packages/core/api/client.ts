@@ -7379,11 +7379,31 @@ export class ApiClient {
   }
 
   /** Starts an OpenConnector OAuth authorization; the browser is sent to the
-   * returned URL. */
-  async openConnectorConnectInit(service: string): Promise<OpenConnectorConnectInitResponse> {
+   * returned URL and comes back to `returnTo` when given. */
+  async openConnectorConnectInit(
+    service: string,
+    options?: { returnTo?: string; desktop?: boolean },
+  ): Promise<OpenConnectorConnectInitResponse> {
     return this.fetch(`/api/integrations/openconnector/connect/init`, {
       method: "POST",
-      body: JSON.stringify({ service }),
+      body: JSON.stringify({
+        service,
+        ...(options?.returnTo ? { return_to: options.returnTo } : {}),
+        ...(options?.desktop ? { desktop: true } : {}),
+      }),
+    });
+  }
+
+  /** Connects a key-typed OpenConnector provider with a member-supplied API
+   * key; returns the resulting connection. */
+  async openConnectorConnectAPIKey(
+    service: string,
+    apiKey: string,
+    extra?: Record<string, string>,
+  ): Promise<OpenConnectorConnection> {
+    return this.fetch(`/api/integrations/openconnector/connect/api-key`, {
+      method: "POST",
+      body: JSON.stringify({ service, api_key: apiKey, ...(extra ? { extra } : {}) }),
     });
   }
 

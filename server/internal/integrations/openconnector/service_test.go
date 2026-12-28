@@ -21,6 +21,9 @@ type fakeSDK struct {
 	startErr       error
 	executed       []executeCall
 	disconnected   []string
+	keyInputs      []sdk.ConnectWithAPIKeyInput
+	keyResult      *sdk.Connection
+	keyErr         error
 }
 
 type executeCall struct {
@@ -82,6 +85,17 @@ func (f *fakeSDK) GetConnectionRequest(ctx context.Context, requestID string) (*
 func (f *fakeSDK) Disconnect(ctx context.Context, service string, revoke bool) error {
 	f.disconnected = append(f.disconnected, service)
 	return nil
+}
+
+func (f *fakeSDK) ConnectWithAPIKey(ctx context.Context, in sdk.ConnectWithAPIKeyInput) (*sdk.Connection, error) {
+	f.keyInputs = append(f.keyInputs, in)
+	if f.keyErr != nil {
+		return nil, f.keyErr
+	}
+	if f.keyResult != nil {
+		return f.keyResult, nil
+	}
+	return &sdk.Connection{ID: "conn-key", Service: in.Service, Status: "active"}, nil
 }
 
 func testService(t *testing.T, f *fakeSDK) *Service {
@@ -233,6 +247,54 @@ func TestExecuteTool(t *testing.T) {
 	}
 	if len(f.executed) != 1 || f.executed[0].connectionID != "conn-1" || f.executed[0].actionID != "github.get_current_user" {
 		t.Fatalf("executed = %+v", f.executed)
+	}
+}
+
+func TestConnectAPIKey(t *testing.T) {
+	f := &fakeSDK{}
+	svc := testService(t, f)
+
+	view, err := svc.ConnectAPIKey(context.Background(), "openweather", "ow-key", map[string]string{"region": "eu"})
+	if err != nil {
+		t.Fatalf("ConnectAPIKey: %v", err)
+	}
+	if view.ID != "conn-key" || view.Service != "openweather" || view.Status != "active" {
+		t.Fatalf("view = %+v", view)
+	}
+	if len(f.keyInputs) != 1 {
+		t.Fatalf("keyInputs = %+v", f.keyInputs)
+	}
+	in := f.keyInputs[0]
+	if in.Service != "openweather" || in.APIKey != "ow-key" || in.Extra["region"] != "eu" {
+		t.Fatalf("key input = %+v", in)
+	}
+}
+
+func TestConnectAPIKeyBlankService(t *testing.T) {
+	svc := testService(t, &fakeSDK{})
+	if _, err := svc.ConnectAPIKey(context.Background(), "  ", "k", nil); err != ErrProviderNotSupported {
+		t.Fatalf("expected ErrProviderNotSupported, got %v", err)
+	}
+}
+
+// TestConnectAPIKeyPropagatesSDKError pins the handler contract: a rejected
+// key (e.g. an invalid API key → 400 from OpenConnector) must come back so
+// errors.As finds the *sdk.APIError and the handler can surface the upstream
+// message instead of a generic 502.
+func TestConnectAPIKeyPropagatesSDKError(t *testing.T) {
+	f := &fakeSDK{keyErr: &sdk.APIError{HTTPStatus: 400, Message: "invalid api key", ErrorCode: "credential_verification_failed"}}
+	svc := testService(t, f)
+
+	_, err := svc.ConnectAPIKey(context.Background(), "openweather", "bad", nil)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	var apiErr *sdk.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("expected wrapped *sdk.APIError, got %v", err)
+	}
+	if apiErr.ErrorCode != "credential_verification_failed" {
+		t.Fatalf("error code = %q", apiErr.ErrorCode)
 	}
 }
 

@@ -2596,7 +2596,16 @@
       "category_all": "All categories",
       "category_label": "Filter by category",
       "other": "Other",
-      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow."
+      "showing": "Showing {{shown}} of {{total}} — search or pick a category to narrow.",
+      "toast_connected": "{{app}}이(가) 게이트웨이를 통해 연결되었습니다.",
+      "channel_choice_title": "연결 방법",
+      "channel_choice_description": "이 앱은 두 채널 모두에서 사용할 수 있습니다. Multica가 연결할 곳을 선택하세요.",
+      "channel_composio": "호스팅 앱",
+      "channel_openconnector": "자체 호스팅 게이트웨이",
+      "key_label": "API 키",
+      "key_placeholder": "{{app}} API 키 붙여넣기",
+      "key_hint": "Multica 서버에 암호화되어 저장되며 승인한 에이전트만 사용합니다.",
+      "key_continue": "키로 연결"
     }
   },
   "voice_input": {
