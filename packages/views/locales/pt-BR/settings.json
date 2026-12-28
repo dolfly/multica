@@ -2471,6 +2471,7 @@
       "source_label": "Conta que {{agent}} usa para {{app}}",
       "source_team": "Conta da equipe",
       "source_personal": "Quem iniciar a execução",
+      "source_none": "Não está usando",
       "not_using": "Não está usando {{app}}",
       "enable": "Permitir que {{agent}} use {{app}}",
       "team_admin_only": "Somente administradores do espaço de trabalho podem alterar o acesso à conta da equipe.",
