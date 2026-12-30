@@ -16,13 +16,18 @@ import (
 )
 
 const (
-	// Kept in lockstep with the server-side importer's maxImportFileSize /
-	// maxImportTotalSize / maxImportFileCount so a skill that imports from a
-	// URL/archive also imports from a runtime-local directory. The bundle cap
-	// is the real guard on skill size.
+	// Size caps mirror the server-side importer's maxImportSkillMdSize,
+	// maxImportFileSize, and maxImportTotalSize. Supporting files and the
+	// bundle stay sized for binary assets (images, fonts, model files);
+	// SKILL.md keeps the tighter prose cap because its body is placed in the
+	// prompt when a user invokes the skill.
+	maxLocalSkillMdSize     int64 = 1 << 20   // 1 MiB for SKILL.md
 	maxLocalSkillFileSize   int64 = 100 << 20 // 100 MiB per file
 	maxLocalSkillBundleSize int64 = 200 << 20 // 200 MiB per bundle
-	maxLocalSkillFileCount        = 512
+	// Kept in lockstep with the server-side importer's maxImportFileCount so a
+	// skill that imports from a URL/archive also imports from a runtime-local
+	// directory. The 200 MiB bundle cap is the real guard on skill size.
+	maxLocalSkillFileCount = 512
 	// Cap how deep skill discovery descends below a runtime root. opencode
 	// stores skills two levels deep (e.g. `release/reporter/SKILL.md`); a
 	// few extra levels covers any realistic future layout while bounding
@@ -384,8 +389,8 @@ func readLocalSkillMainFile(skillDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if info.Size() > maxLocalSkillFileSize {
-		return "", fmt.Errorf("SKILL.md exceeds %d bytes", maxLocalSkillFileSize)
+	if info.Size() > maxLocalSkillMdSize {
+		return "", fmt.Errorf("SKILL.md exceeds %d bytes", maxLocalSkillMdSize)
 	}
 	content, err := os.ReadFile(mainPath)
 	if err != nil {

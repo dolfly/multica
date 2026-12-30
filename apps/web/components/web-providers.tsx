@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import dynamic from "next/dynamic";
-import { CoreProvider } from "@multica/core/platform";
+import { CoreProvider, clearBrowserPush } from "@multica/core/platform";
 import { installUserTimingCap } from "@multica/core/diagnostics";
 import { registerEE } from "@multica/ee";
 import { createBrowserCookieLocaleAdapter } from "@multica/core/i18n/browser";
@@ -73,6 +73,7 @@ export function WebProviders({
   apiBaseUrl,
   wsUrl,
   devToolbarApiUrl,
+  posthogProxyPath,
 }: {
   children: React.ReactNode;
   locale: SupportedLocale;
@@ -80,6 +81,8 @@ export function WebProviders({
   wsUrl?: string;
   /** Set only when the dev toolbar is enabled; the backend it reports. */
   devToolbarApiUrl?: string;
+  /** First-party PostHog reverse proxy path when enabled for this host. */
+  posthogProxyPath?: string;
 }) {
   const cookieAuth = !hasLegacyToken();
   const syncUserLocale = useUserLocaleSyncEnabled();
@@ -105,13 +108,15 @@ export function WebProviders({
             wsUrl={wsUrl || deriveWsUrl()}
             cookieAuth={cookieAuth}
             onLogin={setLoggedInCookie}
-            onLogout={clearLoggedInCookie}
+            onLogout={() => { clearLoggedInCookie(); void clearBrowserPush(); }}
+            onSessionExpired={() => { void clearBrowserPush(); }}
             identity={identity}
             maxUploadBytes={MAX_UPLOAD_BYTES}
             locale={locale}
             resources={resources}
             localeAdapter={localeAdapter}
             syncUserLocale={syncUserLocale}
+            posthogProxyPath={posthogProxyPath}
           >
             <WebNavigationProvider>
               <WebScrollRestorationProvider>{children}</WebScrollRestorationProvider>
