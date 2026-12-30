@@ -1,6 +1,8 @@
 import { parseFrontmatter, skillImportReconciliationName } from "./frontmatter";
 
-/** Mirrors server/internal/handler maxImportFileSize. */
+/** Mirrors server/internal/handler maxImportSkillMdSize. */
+export const MAX_SKILL_MD_BYTES = 1 << 20; // 1 MiB
+/** Mirrors server/internal/handler maxImportFileSize (supporting files). */
 export const MAX_SKILL_FILE_BYTES = 100 << 20; // 100 MiB
 /** Mirrors server/internal/handler maxImportTotalSize (supporting files). */
 export const MAX_SKILL_BUNDLE_BYTES = 200 << 20; // 200 MiB
@@ -174,7 +176,7 @@ export function selectSkillArchiveMembers(
     }
   }
   if (!skillMd) return { ok: false, error: "missing_skill_md" };
-  if (skillMd.size > MAX_SKILL_FILE_BYTES) {
+  if (skillMd.size > MAX_SKILL_MD_BYTES) {
     return { ok: false, error: "too_large" };
   }
 

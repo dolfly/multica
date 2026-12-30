@@ -132,6 +132,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"app-requests/{id}":              {why: "an app action request, answered only by the human it was raised for"},
 	"connections/{id}":               {why: "an app or Composio connection"},
 	"connections/{service}":          {why: "an OpenConnector provider slug, not an object inside a project"},
+	"channel-bindings/{bindingId}":   {why: "the caller's own chat account link"},
 	"connections/{connectionId}":     {why: "a VCS connection"},
 	"installations/{installationId}": {why: "a chat or VCS integration installation"},
 	"plugins/{installationId}":       {why: "a plugin installation"},
