@@ -400,6 +400,7 @@ var storageCleanupIgnoredColumns = map[string]string{
 	"vcs_pull_request.author_avatar_url":             "code host address",
 	"webhook_delivery.response_body":                 "log",
 	"wecom_install_session.error_message":            "log",
+	"workspace_subscription.license_note":             "license order note, not uploaded content",
 }
 
 var (
