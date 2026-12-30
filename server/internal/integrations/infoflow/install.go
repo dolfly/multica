@@ -317,6 +317,11 @@ func (s *InstallService) persistInstall(ctx context.Context, p installPersist) (
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation {
+			// The failed upsert has aborted the tx, so roll it back (releasing its
+			// connection) before liveOwnerConflictErr reads on the base pool: the
+			// error path must not hold the tx's connection while asking the pool
+			// for a second one (txconncheck).
+			_ = tx.Rollback(ctx)
 			return db.ChannelInstallation{}, s.liveOwnerConflictErr(ctx, p.wsID, p.appIDKey)
 		}
 		return db.ChannelInstallation{}, fmt.Errorf("upsert infoflow installation: %w", err)
