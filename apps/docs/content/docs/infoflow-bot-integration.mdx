@@ -1,0 +1,89 @@
+---
+title: InfoFlow Bot
+description: Connect an agent to InfoFlow (如流) and give it work directly in DMs or group chats.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+After connecting an [agent](/agents) to InfoFlow (如流), members of the agent's workspace can DM the Bot, @-mention it in a group, or use the `/issue` command to create a Multica [issue](/issues) directly. Conversations and run records are saved to the Multica workspace.
+
+InfoFlow installs from an **AppKey** and an **AppSecret** copied out of the InfoFlow admin console, and Multica holds one WebSocket per installation. Direct messages and @-mentions in a group both reach the agent, and `/issue`, `/new` and `/clear` behave as they do on the other chat channels.
+
+## Connect the Bot
+
+The agent's owner or a workspace owner/admin can connect the agent to InfoFlow. Each Bot is bound to one Multica agent; to use several agents, connect a separate Bot for each.
+
+<Steps>
+<Step>
+
+### Create the robot in the InfoFlow console [#1-create-the-robot]
+
+Create the robot in the InfoFlow (如流) admin console. The console shows the two values Multica needs:
+
+- **AppKey** — the robot's identifier. It is not a secret; Multica shows it as this installation's name and uses it as the routing key for inbound events.
+- **AppSecret** — the robot's credential. Multica seals it with the deployment's encryption key before writing it, so plaintext never lands in the database.
+
+</Step>
+<Step>
+
+### Connect the agent to InfoFlow [#2-connect-the-agent-to-infoflow]
+
+1. Return to Multica and open **Agents → _your agent_ → Messaging**.
+2. Click **Add**, then choose **InfoFlow**.
+3. Enter the **AppKey** and **AppSecret**, then submit.
+
+</Step>
+<Step>
+
+### Link your InfoFlow and Multica accounts [#3-link-your-infoflow-and-multica-accounts]
+
+DM the Bot in InfoFlow or @-mention it in a group to trigger a linking request. The Bot sends you a link; open it, check the details, and click **Link account**. Linking is complete once the success message appears.
+
+</Step>
+</Steps>
+
+<Callout type="info">
+Account binding only confirms who the sender is. Other members on the chat platform are not automatically added to the Multica workspace, and workspace membership is re-checked on every message.
+</Callout>
+
+## Give the agent work in InfoFlow
+
+### Direct messages
+
+Send the Bot a message. When the agent finishes, it replies with the result in the DM.
+
+### Group chats
+
+Add the Bot to a group, then send `@your-bot <message>`. Every follow-up needs a fresh @-mention; the Bot processes only messages that @-mention it.
+
+### Commands
+
+- `/issue <title>` — create an issue from the message; subsequent lines become the description.
+- `/new [message]` — start a new Multica [Chat](/chat).
+- `/clear [message]` — clear the current agent-visible context.
+- `/help` — list the available commands.
+
+## Attachments
+
+When the server has object storage configured, images, voice and files are passed to the agent as attachments, and the files the agent produces go back into the same chat. Markdown answers arrive as a dynamic card; when the robot has not been approved for cards, the same answer goes out as a Markdown message instead.
+
+## Sessions
+
+InfoFlow separates sessions by conversation: one per direct chat, one per group. Later messages in the same conversation continue the same session; direct each follow-up to the Bot even inside an existing session.
+
+## Self-hosting
+
+A self-hosted deployment must configure an encryption key before InfoFlow's connection entry point opens:
+
+```dotenv
+MULTICA_INFOFLOW_SECRET_KEY=<base64-encoded 32-byte key>
+```
+
+Without it the channel stays disabled and its handlers return `403 infoflow_not_configured`. The key encrypts stored Bot credentials — see [Environment variables](/environment-variables) for how to generate, store, and rotate it.
+
+## Manage connections
+
+Workspace owners and admins can connect or disconnect InfoFlow Bots; the agent's owner can also connect and disconnect its Bots. After disconnecting, the Bot stops receiving new messages. Existing Multica conversations and run records are kept.
+
+To unlink your own InfoFlow account, open **Settings → Profile → Linked chat accounts** and click **Unlink**.
