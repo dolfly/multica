@@ -17,6 +17,13 @@ const config = {
   // lives in the root AGENTS.md.
   agentRules: false,
   poweredByHeader: false,
+  // Standalone output for the minimal self-host Docker runtime (Dockerfile.docs).
+  // Next 15+/16 emits a warning when output is set but the experimental
+  // `turbopack` build is used; the Docker build keeps the default webpack path.
+  ...(process.env.STANDALONE === "true" ? { output: "standalone" } : {}),
+  // @multica/core and @multica/ui ship TypeScript source (no dist), so the
+  // docs build transpiles them the same way apps/web does.
+  transpilePackages: ["@multica/core", "@multica/ui"],
   basePath: "/docs",
   // Page URLs answer HTML or Markdown by `Accept` (see proxy.ts), so caches
   // must key on it. Hosts that serve prerendered pages from their CDN apply

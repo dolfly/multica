@@ -13,6 +13,10 @@ export type RuntimeConfigResult =
   | { ok: true; config: RuntimeConfig }
   | { ok: false; error: RuntimeConfigError };
 
+// Fallback for a packaged build with no `desktop.json` and no build-time
+// VITE_* overrides. Points at the managed Multica Cloud; self-hosted forks
+// must either ship a `desktop.json` or bake `VITE_API_URL`/`VITE_APP_URL` in
+// at build time (see resolveDefaultRuntimeConfig).
 export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = Object.freeze({
   schemaVersion: 1,
   apiUrl: "https://api.multica.ai",
@@ -47,6 +51,33 @@ export function runtimeConfigFromDevEnv(env: RuntimeConfigEnv): RuntimeConfig {
     appUrl: env.appUrl
       ? normalizeHttpUrl(env.appUrl, "VITE_APP_URL")
       : deriveDevAppUrl(apiUrl),
+  };
+}
+
+/**
+ * Default config for a packaged build with no `desktop.json`. Build-time
+ * `VITE_API_URL` (and optional `VITE_WS_URL`/`VITE_APP_URL`) override the
+ * managed-cloud fallback, so a self-hosted fork can bake its own backend in
+ * and still ship a single installer that connects to the right host out of
+ * the box. With no build env, this returns the brand default.
+ */
+export function resolveDefaultRuntimeConfig(
+  env: RuntimeConfigEnv,
+): RuntimeConfig {
+  const apiUrl = env.apiUrl?.trim();
+  if (!apiUrl) {
+    return { ...DEFAULT_RUNTIME_CONFIG };
+  }
+  const normalizedApiUrl = normalizeHttpUrl(apiUrl, "VITE_API_URL");
+  return {
+    schemaVersion: 1,
+    apiUrl: normalizedApiUrl,
+    wsUrl: env.wsUrl
+      ? normalizeWsUrl(env.wsUrl, "VITE_WS_URL")
+      : deriveWsUrl(normalizedApiUrl),
+    appUrl: env.appUrl
+      ? normalizeHttpUrl(env.appUrl, "VITE_APP_URL")
+      : deriveAppUrl(normalizedApiUrl),
   };
 }
 

@@ -28,12 +28,25 @@ under the kustomize layout when installed as `helm install multica ...`.
 {{ .Release.Name }}-collab
 {{- end -}}
 
+{{- define "multica.docs.fullname" -}}
+{{ .Release.Name }}-docs
+{{- end -}}
+
 {{/*
 "true" when the collab service is deployed, otherwise empty. `helm upgrade
 --reuse-values` from a chart without the collab section carries no such key.
 */}}
 {{- define "multica.collab.enabled" -}}
 {{- if (default dict .Values.collab).enabled -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+"true" when the docs service is deployed, otherwise empty. Defaults to true
+so the self-hosted stack serves /docs out of the box; `helm upgrade
+--reuse-values` from a chart without the docs section carries no such key.
+*/}}
+{{- define "multica.docs.enabled" -}}
+{{- if (default (dict "enabled" true) .Values.docs).enabled -}}true{{- end -}}
 {{- end -}}
 
 {{/*

@@ -1,5 +1,8 @@
 import {
+  ALL_REQUIRED_ASSET_KEYS,
+  REQUIRED_ASSET_KEYS_NO_MAC,
   hasCompleteAssetSet,
+  hasMacAsset,
   parseReleaseAssets,
   parseReleaseAssetSizes,
   type DownloadAssets,
@@ -32,16 +35,32 @@ export interface LatestRelease {
   version: string | null;
   publishedAt: string | null;
   htmlUrl: string | null;
+  /** GitHub releases page for the configured repo, always set (even when empty). */
+  releasesPageUrl: string;
   assets: DownloadAssets;
   sizes: DownloadSizes;
 }
 
-// Five candidates tolerates four consecutive incomplete releases before
-// the page has to fall back to showing the newest one as-is. Releases
-// ship roughly daily, so that is days of head room — while staying one
-// cheap request.
-const GITHUB_RELEASES_URL =
-  "https://api.github.com/repos/multica-ai/multica/releases?per_page=5";
+// Repo whose releases back /download. Self-hosted forks override it via
+// GITHUB_RELEASES_REPO (e.g. `dolfly/multica`). The default is the fork so
+// a self-hosted deploy links and downloads from its own releases rather than
+// the upstream managed cloud's assets.
+const DEFAULT_RELEASES_REPO = "dolfly/multica";
+
+/** `owner/repo` whose releases the download page reads. */
+export function githubReleasesRepo(): string {
+  const configured = process.env.GITHUB_RELEASES_REPO?.trim();
+  return configured || DEFAULT_RELEASES_REPO;
+}
+
+/** The GitHub releases HTML page (used as the "all releases" escape hatch). */
+export function githubReleasesPageUrl(): string {
+  return `https://github.com/${githubReleasesRepo()}/releases`;
+}
+
+function githubReleasesApiUrl(): string {
+  return `https://api.github.com/repos/${githubReleasesRepo()}/releases?per_page=5`;
+}
 
 const REVALIDATE_SECONDS = 300;
 
@@ -81,7 +100,7 @@ export async function fetchLatestRelease(): Promise<LatestRelease> {
     RELEASE_TIMEOUT_MS,
   );
   try {
-    const res = await fetch(GITHUB_RELEASES_URL, {
+    const res = await fetch(githubReleasesApiUrl(), {
       next: { revalidate: REVALIDATE_SECONDS },
       headers,
       signal: controller.signal,
@@ -91,12 +110,12 @@ export async function fetchLatestRelease(): Promise<LatestRelease> {
     }
     const data = (await res.json()) as GitHubReleasePayload[];
 
-    // Defensive filter — Multica doesn't publish prereleases or drafts
-    // today, but the endpoint returns them if that ever changes. A
-    // prerelease shadowing a stable version on /download would be a
-    // regression.
-    const stable = data.filter((r) => !r.prerelease && !r.draft);
-    const chosen = pickRelease(stable);
+    // Skip drafts (never downloadable). Prereleases are KEPT: the fork's
+    // release channel is `vX.Y.Z-fix.N`, which GitHub marks prerelease, so
+    // filtering them out would leave a self-hosted deploy whose
+    // GITHUB_RELEASES_REPO points at the fork with an empty /download.
+    const candidates = data.filter((r) => !r.draft);
+    const chosen = pickRelease(candidates);
     if (!chosen) {
       return emptyRelease();
     }
@@ -105,6 +124,7 @@ export async function fetchLatestRelease(): Promise<LatestRelease> {
       version: chosen.release.tag_name ?? null,
       publishedAt: chosen.release.published_at ?? null,
       htmlUrl: chosen.release.html_url ?? null,
+      releasesPageUrl: githubReleasesPageUrl(),
       assets: chosen.assets,
       sizes: parseReleaseAssetSizes(chosen.release.assets ?? []),
     };
@@ -135,7 +155,14 @@ function pickRelease(
     assets: parseReleaseAssets(release.assets ?? []),
   }));
 
-  const complete = parsed.find((c) => hasCompleteAssetSet(c.assets));
+  // Mac packaging is manual (notarization isn't wired into CI), so the
+  // newest release can lag Mac by minutes, and forks never publish Mac at
+  // all. Require Mac only when the candidate window actually contains Mac
+  // artifacts — forks then only need the eight Windows/Linux artifacts.
+  const requireMac = parsed.some((c) => hasMacAsset(c.assets));
+  const required = requireMac ? ALL_REQUIRED_ASSET_KEYS : REQUIRED_ASSET_KEYS_NO_MAC;
+
+  const complete = parsed.find((c) => hasCompleteAssetSet(c.assets, required));
   if (complete) {
     if (complete !== parsed[0]) {
       // Worth a line in the logs: a release that never completes its
@@ -155,6 +182,7 @@ function emptyRelease(): LatestRelease {
     version: null,
     publishedAt: null,
     htmlUrl: null,
+    releasesPageUrl: githubReleasesPageUrl(),
     assets: {},
     sizes: {},
   };

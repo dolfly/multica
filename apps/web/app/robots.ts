@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { resolveSiteOrigin } from "@/lib/site-origin";
 
 /** Signed-in app routes; crawlers have nothing public to read there. */
 const PRIVATE_ROUTES = [
@@ -32,7 +33,7 @@ const AI_CRAWLERS = [
 ];
 
 export default function robots(): MetadataRoute.Robots {
-  const baseUrl = "https://www.multica.ai";
+  const baseUrl = resolveSiteOrigin();
 
   return {
     rules: [

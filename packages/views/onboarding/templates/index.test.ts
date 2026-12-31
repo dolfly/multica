@@ -31,6 +31,17 @@ describe("getInstallRuntimeIssue", () => {
     expect(pickContentLang("ru")).toBe("en");
     expect(getInstallRuntimeIssue("ru").description).toContain("Добро пожаловать в Multica.");
   });
+
+  it("points the embedded guide at a self-hosted docs origin when provided", () => {
+    const selfHosted = getInstallRuntimeIssue(
+      "en",
+      "https://multica.cofire.cn/docs",
+    );
+    expect(selfHosted.description).toContain(
+      "https://multica.cofire.cn/docs/install-agent-runtime",
+    );
+    expect(selfHosted.description).not.toContain("https://multica.ai/docs");
+  });
 });
 
 describe("pickContentLang", () => {

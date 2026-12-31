@@ -5,7 +5,7 @@ import { useConfigStore } from "@multica/core/config";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
-import { CHANGELOG_URL } from "../layout/help-links";
+import { useHelpLinks } from "../layout/help-links";
 import { HighlightActionButton } from "./highlight-action";
 import { highlightCopy, type WhatsNewRelease } from "./releases";
 
@@ -13,8 +13,8 @@ export function versionLabel(version: string) {
   return `v${version}`;
 }
 
-function releaseAnchor(version: string) {
-  return `${CHANGELOG_URL}#release-${version.replace(/\./g, "-")}`;
+function releaseAnchor(changelogUrl: string, version: string) {
+  return `${changelogUrl}#release-${version.replace(/\./g, "-")}`;
 }
 
 export function formatReleaseDate(date: string, language: string) {
@@ -39,6 +39,7 @@ export function WhatsNewPanel({
 }) {
   const { t, i18n } = useT("layout");
   const serverVersion = useConfigStore((state) => state.serverVersion);
+  const { changelogUrl } = useHelpLinks();
 
   return (
     <div className="flex flex-col" data-slot="whats-new-panel">
@@ -116,7 +117,7 @@ export function WhatsNewPanel({
                 })}
               </ul>
               <a
-                href={releaseAnchor(release.version)}
+                href={releaseAnchor(changelogUrl, release.version)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="mt-3 inline-flex items-center gap-0.5 text-caption font-medium text-muted-foreground hover:text-foreground"
@@ -136,7 +137,7 @@ export function WhatsNewPanel({
           </span>
         )}
         <a
-          href={CHANGELOG_URL}
+          href={changelogUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-label font-medium hover:underline"

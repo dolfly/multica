@@ -19,7 +19,7 @@ function row(arch: string) {
 
 describe("AllPlatforms", () => {
   it("lists Intel macOS downloads separately from Apple Silicon", () => {
-    render(<AllPlatforms assets={ASSETS} />);
+    render(<AllPlatforms assets={ASSETS} releasesUrl="https://github.com/dolfly/multica/releases" />);
 
     const intel = within(row("Intel"));
     expect(intel.getByRole("link", { name: ".dmg" })).toHaveAttribute("href", ASSETS.macX64Dmg);
@@ -27,11 +27,20 @@ describe("AllPlatforms", () => {
   });
 
   it("marks the visitor's platform and disables formats the release lacks", () => {
-    render(<AllPlatforms assets={ASSETS} current="macArm64Dmg" />);
+    render(<AllPlatforms assets={ASSETS} current="macArm64Dmg" releasesUrl="https://github.com/dolfly/multica/releases" />);
 
     expect(within(row("Apple Silicon")).getByText("This computer")).toBeInTheDocument();
     expect(within(row("Intel")).queryByText("This computer")).toBeNull();
     const windows = screen.getAllByText("Windows")[0]!.closest("li")!;
     expect(within(windows).queryByRole("link")).toBeNull();
+  });
+
+  it("links the all-releases escape hatch to the configured repo", () => {
+    render(<AllPlatforms assets={ASSETS} releasesUrl="https://github.com/dolfly/multica/releases" />);
+
+    expect(screen.getByRole("link", { name: "All releases" })).toHaveAttribute(
+      "href",
+      "https://github.com/dolfly/multica/releases",
+    );
   });
 });

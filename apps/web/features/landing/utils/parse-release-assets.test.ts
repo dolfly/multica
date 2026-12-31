@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { hasCompleteAssetSet, parseReleaseAssetSizes, parseReleaseAssets } from "./parse-release-assets";
+import {
+  REQUIRED_ASSET_KEYS_NO_MAC,
+  hasCompleteAssetSet,
+  hasMacAsset,
+  parseReleaseAssetSizes,
+  parseReleaseAssets,
+} from "./parse-release-assets";
 
 function asset(name: string) {
   return {
@@ -31,7 +37,42 @@ describe("parseReleaseAssets", () => {
         "https://github.test/releases/multica-desktop-0.4.2-mac-x64.zip",
     });
   });
+
+  it("parses fork -fix.N artifacts (hyphenated version, no Mac)", () => {
+    const assets = parseReleaseAssets(FORK_ARTIFACT_NAMES.map(asset));
+
+    expect(assets).toEqual({
+      linuxAmd64AppImage:
+        "https://github.test/releases/multica-desktop-0.19.1-fix.1-linux-x86_64.AppImage",
+      linuxAmd64Deb:
+        "https://github.test/releases/multica-desktop-0.19.1-fix.1-linux-amd64.deb",
+      linuxAmd64Rpm:
+        "https://github.test/releases/multica-desktop-0.19.1-fix.1-linux-x86_64.rpm",
+      linuxArm64AppImage:
+        "https://github.test/releases/multica-desktop-0.19.1-fix.1-linux-arm64.AppImage",
+      linuxArm64Deb:
+        "https://github.test/releases/multica-desktop-0.19.1-fix.1-linux-arm64.deb",
+      linuxArm64Rpm:
+        "https://github.test/releases/multica-desktop-0.19.1-fix.1-linux-aarch64.rpm",
+      winX64Exe:
+        "https://github.test/releases/multica-desktop-0.19.1-fix.1-windows-x64.exe",
+      winArm64Exe:
+        "https://github.test/releases/multica-desktop-0.19.1-fix.1-windows-arm64.exe",
+    });
+  });
 });
+
+/** The eight Windows/Linux desktop artifacts a fork `-fix.N` release carries. */
+const FORK_ARTIFACT_NAMES = [
+  "multica-desktop-0.19.1-fix.1-linux-x86_64.AppImage",
+  "multica-desktop-0.19.1-fix.1-linux-amd64.deb",
+  "multica-desktop-0.19.1-fix.1-linux-x86_64.rpm",
+  "multica-desktop-0.19.1-fix.1-linux-arm64.AppImage",
+  "multica-desktop-0.19.1-fix.1-linux-arm64.deb",
+  "multica-desktop-0.19.1-fix.1-linux-aarch64.rpm",
+  "multica-desktop-0.19.1-fix.1-windows-x64.exe",
+  "multica-desktop-0.19.1-fix.1-windows-arm64.exe",
+];
 
 /** Every artifact name a finished release publishes, in real-world form —
  *  note Linux arch varies by format (x86_64 for AppImage/rpm, amd64 for
@@ -68,6 +109,20 @@ describe("hasCompleteAssetSet", () => {
 
   it("rejects an empty asset set", () => {
     expect(hasCompleteAssetSet({})).toBe(false);
+  });
+
+  it("treats a fork release as complete under the no-Mac rule", () => {
+    const assets = parseReleaseAssets(FORK_ARTIFACT_NAMES.map(asset));
+    expect(hasCompleteAssetSet(assets, REQUIRED_ASSET_KEYS_NO_MAC)).toBe(true);
+    expect(hasCompleteAssetSet(assets)).toBe(false);
+  });
+});
+
+describe("hasMacAsset", () => {
+  it("detects Mac artifacts", () => {
+    expect(hasMacAsset(parseReleaseAssets([asset("multica-desktop-0.4.2-mac-arm64.dmg")]))).toBe(true);
+    expect(hasMacAsset(parseReleaseAssets(FORK_ARTIFACT_NAMES.map(asset)))).toBe(false);
+    expect(hasMacAsset({})).toBe(false);
   });
 });
 

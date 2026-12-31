@@ -39,7 +39,7 @@ import {
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../../i18n";
-import { PRICING_URL } from "../../layout/help-links";
+import { useHelpLinks } from "../../layout/help-links";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { openExternal } from "../../platform";
 import {
@@ -170,6 +170,7 @@ export function BillingPlanCards({
 }) {
   const { t } = useT("billing");
   const locale = useLocale();
+  const { pricingUrl } = useHelpLinks();
 
   const paidPlans = availablePaidPlans(prices);
   const switchTargets =
@@ -591,12 +592,12 @@ export function BillingPlanCards({
             <span />
           )}
           <a
-            href={PRICING_URL}
+            href={pricingUrl}
             target="_blank"
             rel="noopener noreferrer"
             onClick={(event) => {
               event.preventDefault();
-              openExternal(PRICING_URL);
+              openExternal(pricingUrl);
             }}
             className="inline-flex shrink-0 items-center gap-1 text-caption font-medium text-muted-foreground transition-colors hover:text-foreground"
           >

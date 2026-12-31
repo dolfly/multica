@@ -5,9 +5,27 @@ import { join } from "node:path";
 
 // Canonical production origin and basePath for the docs app. Used by the
 // sitemap and per-page hreflang metadata — anywhere we need to construct
-// absolute URLs for search engines.
-export const SITE_ORIGIN = "https://www.multica.ai";
+// absolute URLs for search engines. Self-hosted deployments override the
+// origin with DOCS_SITE_ORIGIN (e.g. https://multica.cofire.cn); the managed
+// Multica Cloud keeps the brand default below.
+export const SITE_ORIGIN = resolveSiteOrigin();
 export const DOCS_BASE_PATH = "/docs";
+
+function resolveSiteOrigin(): string {
+  const brand = "https://www.multica.ai";
+  const configured = process.env.DOCS_SITE_ORIGIN?.trim();
+  if (!configured) return brand;
+  try {
+    const url = new URL(configured);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return brand;
+    url.pathname = "";
+    url.search = "";
+    url.hash = "";
+    return url.toString().replace(/\/+$/, "");
+  } catch {
+    return brand;
+  }
+}
 
 /**
  * Build an absolute URL for a docs page from its Fumadocs-relative url

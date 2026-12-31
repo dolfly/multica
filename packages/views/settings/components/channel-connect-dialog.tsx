@@ -18,6 +18,7 @@ import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
 import { useT } from "../../i18n";
 import { docsLocalePrefix } from "../../common/docs-locale";
+import { useHelpLinks } from "../../layout/help-links";
 import { openExternal } from "../../platform";
 import { IntegrationChannelIcon } from "./integration-channel-icon";
 import {
@@ -85,6 +86,7 @@ function ChannelConnectSteps({
   const { t, i18n } = useT("settings");
   const { wsId, queries, connections, isAdmin, canManage, available } =
     useMessagingChannels();
+  const { docsUrl } = useHelpLinks();
   const [agentId, setAgentId] = useState(initialAgent?.id ?? "");
   const [channel, setChannel] = useState<ChannelIntegration | undefined>(
     initialChannel,
@@ -108,7 +110,7 @@ function ChannelConnectSteps({
   };
   const openGuide = () =>
     openExternal(
-      `https://multica.ai/docs${docsLocalePrefix(i18n.language)}/${channel}-bot-integration`,
+      `${docsUrl}${docsLocalePrefix(i18n.language)}/${channel}-bot-integration`,
     );
   const scanWecom =
     channel === "wecom" &&

@@ -3,12 +3,12 @@ import {
   isTraditionalChinese,
 } from "../../common/docs-locale";
 
-export function daemonRuntimesDocsHref(language?: string): string {
-  return `https://multica.ai/docs${docsLocalePrefix(language)}/daemon-runtimes`;
+export function daemonRuntimesDocsHref(docsUrl: string, language?: string): string {
+  return `${docsUrl}${docsLocalePrefix(language)}/daemon-runtimes`;
 }
 
-export function customRuntimeDocsHref(language?: string): string {
-  const base = daemonRuntimesDocsHref(language);
+export function customRuntimeDocsHref(docsUrl: string, language?: string): string {
+  const base = daemonRuntimesDocsHref(docsUrl, language);
   if (isTraditionalChinese(language)) {
     return `${base}#${encodeURIComponent("自定義執行時配置")}`;
   }

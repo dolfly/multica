@@ -243,3 +243,10 @@ export const INSTALL_RUNTIME_ISSUE_BODY: Record<InstallRuntimeIssueLang, string>
   ja,
   ru,
 };
+
+/**
+ * The docs origin embedded in the template bodies. Self-hosted instances
+ * replace it with their own docs origin (see getInstallRuntimeIssue), so the
+ * guide the generated issue links to lives on the same deployment.
+ */
+export const BRAND_DOCS_ORIGIN = "https://multica.ai/docs";
