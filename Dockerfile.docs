@@ -50,6 +50,9 @@ COPY --from=deps /app ./
 COPY package.json turbo.json pnpm-workspace.yaml ./
 COPY apps/docs/ apps/docs/
 COPY packages/ packages/
+# apps/docs/content/docs/self-hosting-ai.mdx <include>s the repo-root
+# SELF_HOSTING_AI.md, which the build resolves to /app/SELF_HOSTING_AI.md.
+COPY SELF_HOSTING_AI.md ./
 
 # Re-link after source overlay (fixes any symlinks overwritten by COPY)
 RUN pnpm install --frozen-lockfile --offline

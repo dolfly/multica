@@ -34,6 +34,9 @@ coverage
 # Docs
 /docs/
 *.md
+# apps/docs re-includes the repo root SELF_HOSTING_AI.md via <include>, so keep
+# that one Markdown file in the build context despite the *.md exclusion.
+!SELF_HOSTING_AI.md
 
 # Dockerfile.web, Dockerfile.collab and Dockerfile.docs need their workspaces
 # and root dependency patch inputs. Default-exclude other app files so they do
