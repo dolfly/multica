@@ -1,8 +1,9 @@
 import { parseInlineLinks } from "./components/inline-links";
 import { discordUrl, githubUrl, twitterUrl } from "./components/shared";
 import type { LandingDict } from "./i18n/types";
+import { resolveSiteOrigin } from "@/lib/site-origin";
 
-export const SITE_ORIGIN = "https://www.multica.ai";
+export const SITE_ORIGIN = resolveSiteOrigin();
 
 /** Organization and product facts shared by every marketing page. */
 export const siteJsonLd = {

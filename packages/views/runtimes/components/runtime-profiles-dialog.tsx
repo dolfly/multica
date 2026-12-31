@@ -64,6 +64,7 @@ import {
   type RuntimeCatalogSections,
 } from "./runtime-profile-catalog";
 import { useT } from "../../i18n";
+import { useHelpLinks } from "../../layout/help-links";
 import { customRuntimeDocsHref } from "./runtime-docs";
 
 // The dialog runs in two surfaces that swap inside one Popup:
@@ -92,6 +93,7 @@ export function RuntimeProfilesDialog({
   onClose: () => void;
 }) {
   const { t, i18n } = useT("runtimes");
+  const { docsUrl } = useHelpLinks();
   const { data: profiles = [], isLoading } = useQuery(
     runtimeProfileListOptions(wsId),
   );
@@ -119,7 +121,7 @@ export function RuntimeProfilesDialog({
     entries.find((entry) => entry.id === selectedId) ?? null;
   const openCreateForm = () =>
     setState({ surface: "form", mode: "create", step: "family" });
-  const docsHref = customRuntimeDocsHref(i18n.language);
+  const docsHref = customRuntimeDocsHref(docsUrl, i18n.language);
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>

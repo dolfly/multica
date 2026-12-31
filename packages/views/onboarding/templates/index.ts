@@ -3,11 +3,13 @@ import { matchLocale, type SupportedLocale } from "@multica/core/i18n";
 import {
   INSTALL_RUNTIME_ISSUE_TITLE,
   INSTALL_RUNTIME_ISSUE_BODY,
+  BRAND_DOCS_ORIGIN,
   type InstallRuntimeIssueLang,
 } from "./install-runtime-issue";
 export {
   INSTALL_RUNTIME_ISSUE_TITLE,
   INSTALL_RUNTIME_ISSUE_BODY,
+  BRAND_DOCS_ORIGIN,
   type InstallRuntimeIssueLang,
 };
 export {
@@ -65,13 +67,20 @@ const INSTALL_RUNTIME_ISSUE_LANG_BY_LOCALE: Record<
   "pt-BR": "en",
 };
 
-export function getInstallRuntimeIssue(language: string | null | undefined) {
+export function getInstallRuntimeIssue(
+  language: string | null | undefined,
+  docsUrl: string = BRAND_DOCS_ORIGIN,
+) {
   const contentLang =
     INSTALL_RUNTIME_ISSUE_LANG_BY_LOCALE[
       matchLocale(language ? [language] : [])
     ];
+  const raw = INSTALL_RUNTIME_ISSUE_BODY[contentLang];
   return {
     title: INSTALL_RUNTIME_ISSUE_TITLE[contentLang],
-    description: INSTALL_RUNTIME_ISSUE_BODY[contentLang],
+    description:
+      docsUrl === BRAND_DOCS_ORIGIN
+        ? raw
+        : raw.split(BRAND_DOCS_ORIGIN).join(docsUrl),
   };
 }

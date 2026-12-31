@@ -32,6 +32,7 @@ import {
   type EventFilterDraft,
 } from "./webhook-event-filter-draft";
 import { isTraditionalChinese } from "../../common/docs-locale";
+import { useHelpLinks } from "../../layout/help-links";
 
 interface WebhookEventFilterSectionProps {
   drafts: EventFilterDraft[];
@@ -58,14 +59,15 @@ export function WebhookEventFilterSection({
   const idPrefix = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const payloadSupported = useConfigStore((state) => state.webhookPayloadConditionsSupported);
+  const { docsUrl } = useHelpLinks();
   const { errors } = resolveEventFilterDrafts(drafts);
   const docsHref = isTraditionalChinese(i18n.language)
-    ? `https://multica.ai/docs/zh-Hant/autopilots#${encodeURIComponent("事件過濾")}`
+    ? `${docsUrl}/zh-Hant/autopilots#${encodeURIComponent("事件過濾")}`
     : i18n.language?.startsWith("zh")
-      ? `https://multica.ai/docs/zh/autopilots#${encodeURIComponent("事件过滤")}`
+      ? `${docsUrl}/zh/autopilots#${encodeURIComponent("事件过滤")}`
       : i18n.language?.startsWith("fr")
-        ? `https://multica.ai/docs/fr/autopilots#${encodeURIComponent("filtres-dévénements")}`
-        : "https://multica.ai/docs/autopilots#event-filters";
+        ? `${docsUrl}/fr/autopilots#${encodeURIComponent("filtres-dévénements")}`
+        : `${docsUrl}/autopilots#event-filters`;
 
   // A blocked save lands the user on the first field that blocked it.
   useEffect(() => {

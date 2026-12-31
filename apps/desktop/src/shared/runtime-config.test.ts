@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   deriveWsUrl,
   parseRuntimeConfig,
+  resolveDefaultRuntimeConfig,
   runtimeConfigFromDevEnv,
 } from "./runtime-config";
 
@@ -137,6 +138,41 @@ describe("runtime config", () => {
       apiUrl: "https://api.test.multica.ai",
       wsUrl: "wss://api.test.multica.ai/ws",
       appUrl: "https://staging.multica.ai",
+    });
+  });
+
+  describe("resolveDefaultRuntimeConfig", () => {
+    it("returns the managed-cloud default when no build env is set", () => {
+      expect(resolveDefaultRuntimeConfig({})).toEqual({
+        schemaVersion: 1,
+        apiUrl: "https://api.multica.ai",
+        wsUrl: "wss://api.multica.ai/ws",
+        appUrl: "https://multica.ai",
+      });
+    });
+
+    it("derives ws and app URLs from a self-hosted VITE_API_URL", () => {
+      expect(resolveDefaultRuntimeConfig({ apiUrl: "https://api.multica.cofire.cn" })).toEqual({
+        schemaVersion: 1,
+        apiUrl: "https://api.multica.cofire.cn",
+        wsUrl: "wss://api.multica.cofire.cn/ws",
+        appUrl: "https://multica.cofire.cn",
+      });
+    });
+
+    it("honours explicit VITE_WS_URL and VITE_APP_URL", () => {
+      expect(
+        resolveDefaultRuntimeConfig({
+          apiUrl: "https://api.multica.cofire.cn",
+          wsUrl: "wss://ws.multica.cofire.cn/socket",
+          appUrl: "https://multica.cofire.cn",
+        }),
+      ).toEqual({
+        schemaVersion: 1,
+        apiUrl: "https://api.multica.cofire.cn",
+        wsUrl: "wss://ws.multica.cofire.cn/socket",
+        appUrl: "https://multica.cofire.cn",
+      });
     });
   });
 });

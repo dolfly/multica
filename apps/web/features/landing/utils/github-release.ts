@@ -32,16 +32,32 @@ export interface LatestRelease {
   version: string | null;
   publishedAt: string | null;
   htmlUrl: string | null;
+  /** GitHub releases page for the configured repo, always set (even when empty). */
+  releasesPageUrl: string;
   assets: DownloadAssets;
   sizes: DownloadSizes;
 }
 
-// Five candidates tolerates four consecutive incomplete releases before
-// the page has to fall back to showing the newest one as-is. Releases
-// ship roughly daily, so that is days of head room — while staying one
-// cheap request.
-const GITHUB_RELEASES_URL =
-  "https://api.github.com/repos/multica-ai/multica/releases?per_page=5";
+// Repo whose releases back /download. Self-hosted forks override it via
+// GITHUB_RELEASES_REPO (e.g. `dolfly/multica`). The default is the fork so
+// a self-hosted deploy links and downloads from its own releases rather than
+// the upstream managed cloud's assets.
+const DEFAULT_RELEASES_REPO = "dolfly/multica";
+
+/** `owner/repo` whose releases the download page reads. */
+export function githubReleasesRepo(): string {
+  const configured = process.env.GITHUB_RELEASES_REPO?.trim();
+  return configured || DEFAULT_RELEASES_REPO;
+}
+
+/** The GitHub releases HTML page (used as the "all releases" escape hatch). */
+export function githubReleasesPageUrl(): string {
+  return `https://github.com/${githubReleasesRepo()}/releases`;
+}
+
+function githubReleasesApiUrl(): string {
+  return `https://api.github.com/repos/${githubReleasesRepo()}/releases?per_page=5`;
+}
 
 const REVALIDATE_SECONDS = 300;
 
@@ -81,7 +97,7 @@ export async function fetchLatestRelease(): Promise<LatestRelease> {
     RELEASE_TIMEOUT_MS,
   );
   try {
-    const res = await fetch(GITHUB_RELEASES_URL, {
+    const res = await fetch(githubReleasesApiUrl(), {
       next: { revalidate: REVALIDATE_SECONDS },
       headers,
       signal: controller.signal,
@@ -105,6 +121,7 @@ export async function fetchLatestRelease(): Promise<LatestRelease> {
       version: chosen.release.tag_name ?? null,
       publishedAt: chosen.release.published_at ?? null,
       htmlUrl: chosen.release.html_url ?? null,
+      releasesPageUrl: githubReleasesPageUrl(),
       assets: chosen.assets,
       sizes: parseReleaseAssetSizes(chosen.release.assets ?? []),
     };
@@ -155,6 +172,7 @@ function emptyRelease(): LatestRelease {
     version: null,
     publishedAt: null,
     htmlUrl: null,
+    releasesPageUrl: githubReleasesPageUrl(),
     assets: {},
     sizes: {},
   };

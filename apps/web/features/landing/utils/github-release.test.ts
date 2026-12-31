@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchLatestRelease, RELEASE_TIMEOUT_MS } from "./github-release";
+import { fetchLatestRelease, githubReleasesPageUrl, githubReleasesRepo, RELEASE_TIMEOUT_MS } from "./github-release";
 
 /** The twelve desktop artifacts a finished release carries. */
 function completeAssets(version: string) {
@@ -157,6 +157,7 @@ describe("fetchLatestRelease", () => {
       version: null,
       publishedAt: null,
       htmlUrl: null,
+      releasesPageUrl: githubReleasesPageUrl(),
       assets: {},
       sizes: {},
     });
@@ -219,5 +220,26 @@ describe("fetchLatestRelease", () => {
     const result = await fetchLatestRelease();
     expect(result.version).toBeNull();
     expect(result.assets).toEqual({});
+    expect(result.releasesPageUrl).toBe(githubReleasesPageUrl());
+  });
+});
+
+describe("githubReleasesRepo", () => {
+  const original = process.env.GITHUB_RELEASES_REPO;
+
+  afterEach(() => {
+    if (original === undefined) delete process.env.GITHUB_RELEASES_REPO;
+    else process.env.GITHUB_RELEASES_REPO = original;
+  });
+
+  it("defaults to the fork repo", () => {
+    delete process.env.GITHUB_RELEASES_REPO;
+    expect(githubReleasesRepo()).toBe("dolfly/multica");
+  });
+
+  it("honours GITHUB_RELEASES_REPO", () => {
+    process.env.GITHUB_RELEASES_REPO = "acme/multica";
+    expect(githubReleasesRepo()).toBe("acme/multica");
+    expect(githubReleasesPageUrl()).toBe("https://github.com/acme/multica/releases");
   });
 });

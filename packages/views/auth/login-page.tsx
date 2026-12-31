@@ -32,6 +32,7 @@ import { ApiError } from "@multica/core/api/errors";
 import { classifyTwoFactorError, twoFactorChallengeFromError } from "@multica/core/two-factor";
 import type { TwoFactorChallenge, TwoFactorVerification, User } from "@multica/core/types";
 import { useT } from "../i18n";
+import { useHelpLinks } from "../layout/help-links";
 import {
   validateCliCallback,
   formatCliCallbackHost,
@@ -49,8 +50,6 @@ import {
 
 export { validateCliCallback, formatCliCallbackHost, redirectToCliCallback };
 
-const TERMS_URL = "https://multica.ai/terms";
-const PRIVACY_URL = "https://multica.ai/privacy";
 const OTP_ERROR_CLEAR_DELAY_MS = 260;
 
 // Types
@@ -684,17 +683,18 @@ export function LoginPage({
 
 function TermsConsent() {
   const { t } = useT("auth");
+  const { termsUrl, privacyUrl } = useHelpLinks();
   // Each link stays on one line so the sentence never breaks inside a name.
   const linkClassName =
     "whitespace-nowrap underline decoration-muted-foreground/40 underline-offset-4 hover:text-foreground hover:decoration-foreground/60";
   return (
     <p className="max-w-xs text-balance text-center text-caption text-muted-foreground">
       {t(($) => $.signin.consent.prefix)}
-      <a href={TERMS_URL} target="_blank" rel="noopener noreferrer" className={linkClassName}>
+      <a href={termsUrl} target="_blank" rel="noopener noreferrer" className={linkClassName}>
         {t(($) => $.signin.consent.terms)}
       </a>
       {t(($) => $.signin.consent.and)}
-      <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className={linkClassName}>
+      <a href={privacyUrl} target="_blank" rel="noopener noreferrer" className={linkClassName}>
         {t(($) => $.signin.consent.privacy)}
       </a>
       {t(($) => $.signin.consent.suffix)}

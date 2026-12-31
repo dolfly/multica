@@ -19,6 +19,12 @@ images:
     # Empty defaults to Chart.appVersion. Set explicitly to override.
     tag: ""
     pullPolicy: IfNotPresent
+  # Only pulled when docs.enabled=true.
+  docs:
+    repository: ghcr.io/multica-ai/multica-docs
+    # Empty defaults to Chart.appVersion. Set explicitly to override.
+    tag: ""
+    pullPolicy: IfNotPresent
   postgres:
     repository: pgvector/pgvector
     tag: pg17
@@ -265,6 +271,9 @@ frontend:
     # /health, and /ws. Empty defaults to this release's backend Service.
     remoteApiUrl: ""
     # Optional docs origin used by the frontend runtime proxy for /docs.
+    # Empty defaults to this release's docs Service when docs.enabled=true,
+    # so /docs works out of the box; set an external host to serve docs
+    # elsewhere.
     docsUrl: ""
     # Optional browser-visible split-origin overrides. Leave empty for the
     # default same-origin frontend proxy.
@@ -288,6 +297,30 @@ frontend:
       cpu: 1000m
       memory: 1Gi
   # Standard Kubernetes scheduling constraints for the frontend Deployment.
+  affinity: {}
+  tolerations: []
+
+# -----------------------------------------------------------------------------
+# Docs (self-contained /docs site, apps/docs)
+# -----------------------------------------------------------------------------
+# On by default so self-hosted installs serve documentation out of the box.
+# The frontend reverse-proxies /docs to this service unless
+# frontend.config.docsUrl is set to an external docs host.
+docs:
+  enabled: true
+  replicas: 1
+  config:
+    # Canonical origin the docs site uses for metadata / sitemap / robots.
+    # Leave empty to derive it from the request host at runtime.
+    siteOrigin: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+  # Standard Kubernetes scheduling constraints for the docs Deployment.
   affinity: {}
   tolerations: []
 

@@ -57,7 +57,7 @@ import { isDesktopShell } from "../platform/local-directory";
 import { ThemeSwatch, useAppliedMode, useColorThemes, useThemeLabel } from "../settings/components/theme-swatch";
 import { useAppShell } from "./app-shell-context";
 import { DISCORD_URL, DiscordIcon } from "./discord";
-import { CHANGELOG_URL, DOCS_URL, DOWNLOAD_URL } from "./help-links";
+import { useHelpLinks } from "./help-links";
 import { LanguageScene } from "./language-scene";
 import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
 
@@ -106,6 +106,7 @@ export function AccountMenu({
   const appliedMode = useAppliedMode();
   const setAppearance = useAppearanceStore((s) => s.set);
   const storeEnabled = useConfigStore((s) => s.themeStoreEnabled);
+  const { docsUrl, changelogUrl, downloadUrl } = useHelpLinks();
   const openModal = useModalStore((s) => s.open);
   const { themes: colorThemes, selected: selectedTheme } = useColorThemes();
   const hasExtraThemes = colorThemes.length > 1;
@@ -330,7 +331,7 @@ export function AccountMenu({
               />
             )}
             <ExternalItem
-              href={`${DOCS_URL}${docsLocalePrefix(i18n.language)}`}
+              href={`${docsUrl}${docsLocalePrefix(i18n.language)}`}
               icon={<BookOpen />}
               label={t(($) => $.help.docs)}
             />
@@ -346,11 +347,11 @@ export function AccountMenu({
                 )}
               </DropdownMenuItem>
             )}
-            <ExternalItem href={CHANGELOG_URL} icon={<History />} label={t(($) => $.help.changelog)} />
+            <ExternalItem href={changelogUrl} icon={<History />} label={t(($) => $.help.changelog)} />
             <ExternalItem href={DISCORD_URL} icon={<DiscordIcon />} label={t(($) => $.help.discord)} />
             {!isDesktopShell() && (
               <ExternalItem
-                href={DOWNLOAD_URL}
+                href={downloadUrl}
                 icon={<Download />}
                 label={t(($) => $.help.download_desktop)}
               />

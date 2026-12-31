@@ -20,6 +20,8 @@ import {
   isPosthogProxyEnabled,
   POSTHOG_PROXY_PATH,
 } from "@/platform/posthog-proxy";
+import { TongjiAnalytics } from "@/components/tongji-analytics";
+import { resolveSiteOrigin } from "@/lib/site-origin";
 import "./globals.css";
 
 // Inter is the Latin UI face. next/font produces a hashed family (`__Inter_xxx`)
@@ -93,7 +95,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://www.multica.ai"),
+  metadataBase: new URL(resolveSiteOrigin()),
   title: {
     default: SITE_TITLE,
     template: TITLE_TEMPLATE,
@@ -204,6 +206,7 @@ export default async function RootLayout({
           </WebProviders>
         </ThemeProvider>
         {googleAnalyticsId && <GoogleAnalytics measurementId={googleAnalyticsId} />}
+        <TongjiAnalytics />
       </body>
     </html>
   );
