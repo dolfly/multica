@@ -15,6 +15,7 @@ import { pathToFileURL } from "url";
 import { electronApp, optimizer, is } from "@electron-toolkit/utils";
 import fixPath from "fix-path";
 import { createElectronBusyInstallPrompt, setupAutoUpdater } from "./updater";
+import { resolveDomesticUpdateFeedUrl } from "./update-fallback";
 import { getEffectiveDialogLocale, setAppDialogLocale } from "./dialog-locale";
 import {
   prepareDaemonForUpdateInstall,
@@ -944,6 +945,7 @@ function startPrimaryInstance(): void {
       readonly VITE_WS_URL?: string;
       readonly VITE_APP_URL?: string;
       readonly VITE_DEV_TOOLBAR?: string;
+      readonly VITE_UPDATE_FALLBACK_URL?: string;
     };
 
     runtimeConfigResult = await loadRuntimeConfig({
@@ -1396,6 +1398,11 @@ function startPrimaryInstance(): void {
 
     // Register first so the update quit gate can block daemon autoStop.
     const updaterController = setupAutoUpdater(() => mainWindows.all(), {
+      // CN deployments: when GitHub is unreachable the updater falls back to
+      // the domestic S3 mirror (multica.s3.cofire.cn/download/*).
+      domesticUpdateFeedUrl: resolveDomesticUpdateFeedUrl({
+        VITE_UPDATE_FALLBACK_URL: viteEnv.VITE_UPDATE_FALLBACK_URL,
+      }),
       // Windows only (the updater ignores it elsewhere): stop the bundled
       // daemon before the installer runs so multica.exe is replaced. #8823
       daemonGate: {
