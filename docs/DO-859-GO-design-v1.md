@@ -46,6 +46,7 @@
 | `https?://multica\.ai` | `SITE_ORIGIN` |
 | `https?://github\.com/multica-ai/multica(?![-a-zA-Z0-9])` | `GITHUB_ORIGIN`（负向前瞻避开兄弟仓库） |
 | `https?://raw\.githubusercontent\.com/multica-ai/multica(?![-a-zA-Z0-9])` | `RAW_GITHUB_ORIGIN` |
+| `https?://raw\.githubusercontent\.com/([\w.-]+/[\w.-]+)/main/scripts/install\.(sh\|ps1)\b` | `https://raw.githubusercontent.com/$1/dev/scripts/install.$2`（安装脚本在 `dev`，`blob/main` 文件链接不动） |
 | `\bhttps?://api\.multica\.ai\b` | `API_ORIGIN` |
 
 `GITHUB_ORIGIN = https://github.com/${GITHUB_REPO}`（`GITHUB_REPO` 默认 `dolfly/multica`）。自建且未显式设 `DOCS_API_ORIGIN` 时，`API_ORIGIN` 从 `DOCS_SITE_ORIGIN` 派生，否则 `https://api.multica.ai`。
