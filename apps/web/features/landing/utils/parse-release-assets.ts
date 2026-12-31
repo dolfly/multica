@@ -34,8 +34,11 @@ export interface DownloadAssets {
   linuxArm64Rpm?: string;
 }
 
+// Version may carry a prerelease segment (`0.19.1-fix.1`), so the version
+// capture allows hyphens and runs lazily up to the platform marker instead
+// of the previous `[^-]+`.
 const DESKTOP_ARTIFACT_RE =
-  /^multica-desktop-[^-]+-(mac|windows|linux)-([a-z0-9_]+)\.(dmg|zip|exe|AppImage|deb|rpm)$/i;
+  /^multica-desktop-(?:.+?)-(mac|windows|linux)-([a-z0-9_]+)\.(dmg|zip|exe|AppImage|deb|rpm)$/i;
 
 function normalizeLinuxArch(arch: string): "amd64" | "arm64" | null {
   const a = arch.toLowerCase();
@@ -100,12 +103,12 @@ export function parseReleaseAssetSizes(raw: GitHubAsset[]): DownloadSizes {
 }
 
 /**
- * The twelve desktop artifacts a finished release carries: four Mac,
- * two Windows, six Linux. Listed explicitly rather than counted, so
- * adding an optional key to `DownloadAssets` later (a universal Mac
+ * The twelve desktop artifacts a finished *upstream* release carries:
+ * four Mac, two Windows, six Linux. Listed explicitly rather than counted,
+ * so adding an optional key to `DownloadAssets` later (a universal Mac
  * build, say) can't silently redefine what "complete" means.
  */
-const REQUIRED_ASSET_KEYS: (keyof DownloadAssets)[] = [
+export const ALL_REQUIRED_ASSET_KEYS: DownloadKey[] = [
   "macArm64Dmg",
   "macArm64Zip",
   "macX64Dmg",
@@ -121,13 +124,45 @@ const REQUIRED_ASSET_KEYS: (keyof DownloadAssets)[] = [
 ];
 
 /**
- * Whether every platform/arch/format the /download page offers resolved
- * to a URL. A release that fails this is either mid-flight (CI has
- * uploaded Linux + Windows but the manually notarized Mac builds haven't
- * landed) or permanently broken (a packaging job failed and was never
- * re-run) — both render dead buttons, so both are worth stepping back
- * from. See `pickRelease` in `github-release.ts`.
+ * Windows + Linux desktop artifacts only. Self-hosted forks build no Mac
+ * installers (Mac packaging is manual and needs notarization credentials
+ * CI doesn't have), so "complete" for them is these eight artifacts.
  */
-export function hasCompleteAssetSet(assets: DownloadAssets): boolean {
-  return REQUIRED_ASSET_KEYS.every((key) => typeof assets[key] === "string");
+export const REQUIRED_ASSET_KEYS_NO_MAC: DownloadKey[] = [
+  "winX64Exe",
+  "winArm64Exe",
+  "linuxAmd64AppImage",
+  "linuxAmd64Deb",
+  "linuxAmd64Rpm",
+  "linuxArm64AppImage",
+  "linuxArm64Deb",
+  "linuxArm64Rpm",
+];
+
+const MAC_ASSET_KEYS: DownloadKey[] = [
+  "macArm64Dmg",
+  "macArm64Zip",
+  "macX64Dmg",
+  "macX64Zip",
+];
+
+/** Whether any Mac artifact resolved — drives the completeness rule choice. */
+export function hasMacAsset(assets: DownloadAssets): boolean {
+  return MAC_ASSET_KEYS.some((key) => typeof assets[key] === "string");
+}
+
+/**
+ * Whether every platform/arch/format in `requiredKeys` resolved to a URL.
+ * Defaults to the full twelve-artifact upstream set; forks pass
+ * `REQUIRED_ASSET_KEYS_NO_MAC`. A release that fails this is either
+ * mid-flight (CI has uploaded Linux + Windows but the manually notarized
+ * Mac builds haven't landed) or permanently broken (a packaging job failed
+ * and was never re-run) — both render dead buttons, so both are worth
+ * stepping back from. See `pickRelease` in `github-release.ts`.
+ */
+export function hasCompleteAssetSet(
+  assets: DownloadAssets,
+  requiredKeys: DownloadKey[] = ALL_REQUIRED_ASSET_KEYS,
+): boolean {
+  return requiredKeys.every((key) => typeof assets[key] === "string");
 }

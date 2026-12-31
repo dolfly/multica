@@ -1,5 +1,8 @@
 import {
+  ALL_REQUIRED_ASSET_KEYS,
+  REQUIRED_ASSET_KEYS_NO_MAC,
   hasCompleteAssetSet,
+  hasMacAsset,
   parseReleaseAssets,
   parseReleaseAssetSizes,
   type DownloadAssets,
@@ -107,12 +110,12 @@ export async function fetchLatestRelease(): Promise<LatestRelease> {
     }
     const data = (await res.json()) as GitHubReleasePayload[];
 
-    // Defensive filter — Multica doesn't publish prereleases or drafts
-    // today, but the endpoint returns them if that ever changes. A
-    // prerelease shadowing a stable version on /download would be a
-    // regression.
-    const stable = data.filter((r) => !r.prerelease && !r.draft);
-    const chosen = pickRelease(stable);
+    // Skip drafts (never downloadable). Prereleases are KEPT: the fork's
+    // release channel is `vX.Y.Z-fix.N`, which GitHub marks prerelease, so
+    // filtering them out would leave a self-hosted deploy whose
+    // GITHUB_RELEASES_REPO points at the fork with an empty /download.
+    const candidates = data.filter((r) => !r.draft);
+    const chosen = pickRelease(candidates);
     if (!chosen) {
       return emptyRelease();
     }
@@ -152,7 +155,14 @@ function pickRelease(
     assets: parseReleaseAssets(release.assets ?? []),
   }));
 
-  const complete = parsed.find((c) => hasCompleteAssetSet(c.assets));
+  // Mac packaging is manual (notarization isn't wired into CI), so the
+  // newest release can lag Mac by minutes, and forks never publish Mac at
+  // all. Require Mac only when the candidate window actually contains Mac
+  // artifacts — forks then only need the eight Windows/Linux artifacts.
+  const requireMac = parsed.some((c) => hasMacAsset(c.assets));
+  const required = requireMac ? ALL_REQUIRED_ASSET_KEYS : REQUIRED_ASSET_KEYS_NO_MAC;
+
+  const complete = parsed.find((c) => hasCompleteAssetSet(c.assets, required));
   if (complete) {
     if (complete !== parsed[0]) {
       // Worth a line in the logs: a release that never completes its

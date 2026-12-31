@@ -28,6 +28,23 @@ function macOnlyAssets(version: string) {
   return completeAssets(version).filter((a) => a.name.includes("-mac-"));
 }
 
+/** The eight Windows/Linux desktop artifacts a fork `-fix.N` release carries. */
+function forkDesktopAssets(version: string) {
+  return [
+    `multica-desktop-${version}-linux-x86_64.AppImage`,
+    `multica-desktop-${version}-linux-amd64.deb`,
+    `multica-desktop-${version}-linux-x86_64.rpm`,
+    `multica-desktop-${version}-linux-arm64.AppImage`,
+    `multica-desktop-${version}-linux-arm64.deb`,
+    `multica-desktop-${version}-linux-aarch64.rpm`,
+    `multica-desktop-${version}-windows-x64.exe`,
+    `multica-desktop-${version}-windows-arm64.exe`,
+  ].map((name) => ({
+    name,
+    browser_download_url: `https://github.test/download/${version}/${name}`,
+  }));
+}
+
 function releasePayload(overrides: {
   tag: string;
   assets?: { name: string; browser_download_url: string }[];
@@ -134,15 +151,14 @@ describe("fetchLatestRelease", () => {
     expect(result.assets.winX64Exe).toBeUndefined();
   });
 
-  it("skips prereleases and drafts in the candidate list", async () => {
+  it("skips drafts but keeps prereleases (the fork's release channel)", async () => {
     mockFetchWithReleases([
-      releasePayload({ tag: "v0.2.15-rc.1", prerelease: true }),
-      releasePayload({ tag: "v0.2.14-draft", draft: true }),
-      releasePayload({ tag: "v0.2.14", assets: completeAssets("0.2.14") }),
+      releasePayload({ tag: "v0.2.15-rc.1", prerelease: true, assets: completeAssets("0.2.15") }),
+      releasePayload({ tag: "v0.2.14-draft", draft: true, assets: completeAssets("0.2.14") }),
     ]);
 
     const result = await fetchLatestRelease();
-    expect(result.version).toBe("v0.2.14");
+    expect(result.version).toBe("v0.2.15-rc.1");
   });
 
   it("returns an empty release shape when the API errors", async () => {
@@ -211,9 +227,9 @@ describe("fetchLatestRelease", () => {
     }
   });
 
-  it("returns an empty release shape when all candidates are filtered out", async () => {
+  it("returns an empty release shape when every candidate is a draft", async () => {
     mockFetchWithReleases([
-      releasePayload({ tag: "v0.2.15-rc.1", prerelease: true }),
+      releasePayload({ tag: "v0.2.15-rc.1", draft: true }),
       releasePayload({ tag: "v0.2.14-draft", draft: true }),
     ]);
 
@@ -221,6 +237,25 @@ describe("fetchLatestRelease", () => {
     expect(result.version).toBeNull();
     expect(result.assets).toEqual({});
     expect(result.releasesPageUrl).toBe(githubReleasesPageUrl());
+  });
+
+  // DO-859: the fork publishes every release as a `vX.Y.Z-fix.N`
+  // prerelease with no Mac installers. It must surface the newest fork
+  // release and its Windows/Linux artifacts instead of an empty
+  // "version unavailable" view.
+  it("shows the newest fork -fix.N release (prerelease, no Mac)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockFetchWithReleases([
+      releasePayload({ tag: "v0.19.1-fix.1", prerelease: true, assets: forkDesktopAssets("0.19.1-fix.1") }),
+      releasePayload({ tag: "v0.19.0-fix.1", prerelease: true, assets: forkDesktopAssets("0.19.0-fix.1") }),
+    ]);
+
+    const result = await fetchLatestRelease();
+    expect(result.version).toBe("v0.19.1-fix.1");
+    expect(result.assets.winX64Exe).toContain("0.19.1-fix.1");
+    expect(result.assets.linuxAmd64Deb).toContain("0.19.1-fix.1");
+    expect(result.assets.linuxArm64Rpm).toContain("0.19.1-fix.1");
+    expect(result.assets.macArm64Dmg).toBeUndefined();
   });
 });
 
