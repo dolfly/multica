@@ -514,7 +514,7 @@ $latestVersionCases = @(
 )
 foreach ($case in $latestVersionCases) {
     $script:stubReleases = $case.Releases
-    $script:stubThrows = [bool]$case.Throws
+    $script:stubThrows = [bool]($case.ContainsKey('Throws') -and $case['Throws'])
     $script:stubUri = $null
     $result = & {
         Invoke-Expression $definitions
