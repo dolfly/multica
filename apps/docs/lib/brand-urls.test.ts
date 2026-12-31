@@ -86,7 +86,7 @@ describe("rewriteBrandUrls", () => {
     );
   });
 
-  it("rewrites the raw install script origin", async () => {
+  it("rewrites the raw install script origin and its branch to dev", async () => {
     const { rewriteBrandUrls } = await import("./brand-urls");
 
     expect(
@@ -94,7 +94,26 @@ describe("rewriteBrandUrls", () => {
         "curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash",
       ),
     ).toBe(
-      "curl -fsSL https://raw.githubusercontent.com/dolfly/multica/main/scripts/install.sh | bash",
+      "curl -fsSL https://raw.githubusercontent.com/dolfly/multica/dev/scripts/install.sh | bash",
+    );
+    expect(
+      rewriteBrandUrls(
+        "irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex",
+      ),
+    ).toBe(
+      "irm https://raw.githubusercontent.com/dolfly/multica/dev/scripts/install.ps1 | iex",
+    );
+  });
+
+  it("leaves blob/main source-file links on main", async () => {
+    const { rewriteBrandUrls } = await import("./brand-urls");
+
+    expect(
+      rewriteBrandUrls(
+        "https://github.com/multica-ai/multica/blob/main/apps/docs/lib/brand-urls.ts",
+      ),
+    ).toBe(
+      "https://github.com/dolfly/multica/blob/main/apps/docs/lib/brand-urls.ts",
     );
   });
 

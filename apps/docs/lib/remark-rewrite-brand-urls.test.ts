@@ -46,8 +46,9 @@ describe("remarkRewriteBrandUrls", () => {
     const out = await rewrite(
       "```bash\ncurl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash\n```",
     );
-    expect(out).toContain("https://raw.githubusercontent.com/dolfly/multica/main/scripts/install.sh");
+    expect(out).toContain("https://raw.githubusercontent.com/dolfly/multica/dev/scripts/install.sh");
     expect(out).not.toContain("multica-ai/multica/main/scripts/install.sh");
+    expect(out).not.toContain("/multica/main/scripts/install.sh");
   });
 
   it("rewrites URLs inside inline code", async () => {

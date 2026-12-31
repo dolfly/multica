@@ -51,6 +51,12 @@ function buildRewrites(): Rewrite[] {
     // `multica-cli`, `multica-runtime`, etc. pointing upstream.
     [/https?:\/\/github\.com\/multica-ai\/multica(?![-a-zA-Z0-9])/gi, GITHUB_ORIGIN],
     [/https?:\/\/raw\.githubusercontent\.com\/multica-ai\/multica(?![-a-zA-Z0-9])/gi, RAW_GITHUB_ORIGIN],
+    // Install scripts live on `dev`: the fork keeps `main` as an exact
+    // upstream mirror that never receives fork changes, so a
+    // `main/scripts/install.*` URL still serves the upstream script (which
+    // downloads the official CLI). Rewrite raw install-script URLs to `dev`
+    // while leaving `blob/main/...` source-file links on `main`.
+    [/https?:\/\/raw\.githubusercontent\.com\/([\w.-]+\/[\w.-]+)\/main\/scripts\/install\.(sh|ps1)\b/gi, "https://raw.githubusercontent.com/$1/dev/scripts/install.$2"],
     [/\bhttps?:\/\/api\.multica\.ai\b/gi, API_ORIGIN],
   ];
 }
