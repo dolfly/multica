@@ -344,7 +344,15 @@ services:
       DOCS_URL: ${DOCS_URL:-http://docs:3000}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
       NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-}
       GOOGLE_ANALYTICS_ID: ${GOOGLE_ANALYTICS_ID:-}
+      # Domestic download mirror (multica.s3.cofire.cn/download) synced by the
+      # release workflow; rewrites /download asset URLs and falls back when
+      # GitHub is unreachable. Empty = download straight from GitHub Releases.
+      DOMESTIC_DOWNLOAD_BASE_URL: ${DOMESTIC_DOWNLOAD_BASE_URL:-}
+      # Self-hosted analytics (optional). Both must be set to load the script.
+      TONGJI_SCRIPT_SRC: ${TONGJI_SCRIPT_SRC:-}
+      TONGJI_WEBSITE_ID: ${TONGJI_WEBSITE_ID:-}
     restart: unless-stopped
 
   # Self-contained docs site (apps/docs) mounted at /docs. Serves the same
@@ -355,8 +363,10 @@ services:
     image: ${MULTICA_DOCS_IMAGE:-ghcr.io/multica-ai/multica-docs}:${MULTICA_IMAGE_TAG:-latest}
     environment:
       HOSTNAME: "0.0.0.0"
-      # Canonical origin used in the docs site's metadata / sitemap / robots.
-      # Defaults to the docs page's own host at runtime when left unset.
+      # Canonical origin the docs site uses for metadata / sitemap / robots and
+      # brand links (multica.ai → this origin). Baked into the image at build
+      # time via the DOCS_SITE_ORIGIN build arg; this runtime value only
+      # affects pages rendered on demand.
       DOCS_SITE_ORIGIN: ${DOCS_SITE_ORIGIN:-}
     restart: unless-stopped
 

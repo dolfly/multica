@@ -22,8 +22,8 @@ STUB
 
   cat >"$stub_bin/curl" <<'STUB'
 #!/usr/bin/env bash
-if [[ "$*" == *"-sI"* ]]; then
-  printf 'HTTP/2 302\r\nlocation: https://github.com/multica-ai/multica/releases/tag/v0.3.2\r\n'
+if [[ "$*" == *"api.github.com"* ]]; then
+  printf '[{"tag_name":"v0.3.2"}]\n'
   exit 0
 fi
 

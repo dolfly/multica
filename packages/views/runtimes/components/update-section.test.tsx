@@ -49,7 +49,7 @@ describe("UpdateSection read-only status", () => {
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ tag_name: "v0.4.0" }),
+        json: async () => [{ tag_name: "v0.4.0" }],
       }),
     );
 
@@ -67,7 +67,7 @@ describe("UpdateSection read-only status", () => {
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ tag_name: "v0.4.0" }),
+        json: async () => [{ tag_name: "v0.4.0" }],
       }),
     );
 
@@ -85,7 +85,7 @@ describe("UpdateSection read-only status", () => {
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ tag_name: "v0.4.0" }),
+        json: async () => [{ tag_name: "v0.4.0" }],
       }),
     );
 
@@ -124,7 +124,7 @@ describe("UpdateSection non-release versions", () => {
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ tag_name: LATEST }),
+        json: async () => [{ tag_name: LATEST }],
       }),
     );
   });
@@ -197,7 +197,7 @@ describe("UpdateSection queued updates", () => {
     vi.spyOn(Date, "now").mockReturnValue(clock);
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ tag_name: "v0.5.0" }) }),
+      vi.fn().mockResolvedValue({ ok: true, json: async () => [{ tag_name: "v0.5.0" }] }),
     );
   });
 

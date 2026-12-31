@@ -85,10 +85,10 @@ jobs:
     needs: verify
     # GoReleaser publishes the CLI archives (legacy + versioned names, plus
     # checksums.txt) to the GitHub release in every repo, forks included, so
-    # `multica` installs keep working from a fork release. Only the canonical
-    # upstream repo has HOMEBREW_TAP_GITHUB_TOKEN and should push the formula to
-    # `multica-ai/homebrew-tap`; forks skip that pipe explicitly instead of
-    # failing the whole job with a 401 against the upstream tap.
+    # `multica` installs keep working from a fork release. The Homebrew formula
+    # is pushed to the tap whenever HOMEBREW_TAP_GITHUB_TOKEN is present (the
+    # tap owner follows the repo owner, so forks publish to their own tap);
+    # without that token the job skips the pipe instead of failing with a 401.
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -115,11 +115,14 @@ jobs:
           version: "~> v2"
           # GHA expressions return the last evaluated operand, so the whole
           # argument list is selected here (a bare `''` would be falsy and fall
-          # through to the fork branch).
-          args: ${{ github.repository_owner == 'multica-ai' && 'release --clean' || 'release --clean --skip=homebrew' }}
+          # through to the skip branch). The formula pipe runs only when a tap
+          # token is configured, for upstream and forks alike.
+          args: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN != '' && 'release --clean' || 'release --clean --skip=homebrew' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          HOMEBREW_TAP_OWNER: ${{ vars.HOMEBREW_TAP_OWNER || github.repository_owner }}
+          HOMEBREW_TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'homebrew-tap' }}
 
   # Multi-arch images are built natively per platform on dedicated runners
   # (amd64 on ubuntu-latest, arm64 on ubuntu-24.04-arm) and merged into a
@@ -538,6 +541,8 @@ jobs:
           cache-to: type=gha,mode=max,scope=release-docs-${{ env.PLATFORM_PAIR }}
           build-args: |
             NEXT_PUBLIC_APP_VERSION=${{ needs.verify.outputs.tag_name }}
+            DOCS_SITE_ORIGIN=${{ vars.DOCS_SITE_ORIGIN }}
+            DOCS_GITHUB_REPO=${{ github.repository }}
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/multica-docs,push-by-digest=true,name-canonical=true,push=true
 
       - name: Export digest
@@ -647,11 +652,11 @@ jobs:
       - name: Verify published chart
         run: helm show chart "$OCI_REGISTRY/multica" --version "$CHART_VERSION"
 
-  # Build the Desktop installers for Linux and Windows and upload them to
-  # the GitHub Release that the `release` job above just published. macOS
-  # Desktop continues to ship via the manual `release-desktop` skill so it
-  # can be signed + notarized with Apple Developer credentials that are
-  # not (yet) wired into CI.
+  # Build the Desktop installers for Linux, Windows, and macOS and upload
+  # them to the GitHub Release that the `release` job above just published.
+  # The macOS target only packages once APPLE_SIGNING_ENABLED is set and the
+  # Apple signing/notarization secrets are injected; until then it is a no-op
+  # and the fork ships Linux + Windows only.
   desktop:
     needs: release
     strategy:
@@ -662,6 +667,8 @@ jobs:
             target: linux
           - os: windows-latest
             target: win
+          - os: macos-14
+            target: mac
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -724,6 +731,7 @@ jobs:
           '
 
       - name: Package Desktop installers (${{ matrix.target }})
+        if: matrix.target != 'mac'
         working-directory: apps/desktop
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -740,6 +748,75 @@ jobs:
         run: >-
           node scripts/package.mjs --${{ matrix.target }} --x64 --arm64 --publish always
           -c "${{ runner.temp }}/desktop-publish.json"
+
+      - name: Package Desktop installers (mac)
+        # macOS packaging needs a Developer ID signing cert + notarization
+        # credentials (Apple secrets) that are injected out-of-band. Until
+        # APPLE_SIGNING_ENABLED is set this entry publishes nothing, so a
+        # fork without Apple credentials keeps shipping Linux + Windows only.
+        if: matrix.target == 'mac' && vars.APPLE_SIGNING_ENABLED == 'true'
+        working-directory: apps/desktop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EP_GH_IGNORE_TIME: "true"
+          CSC_IDENTITY_AUTO_DISCOVERY: "true"
+          CSC_LINK: ${{ secrets.APPLE_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.APPLE_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: >-
+          node scripts/package.mjs --mac --x64 --arm64 --publish always
+          -c "${{ runner.temp }}/desktop-publish.json"
+
+  # Sync the GitHub Release's desktop assets + update metadata to the domestic
+  # S3 mirror (bucket `multica`, prefix `download/`) so CN deployments can
+  # download installers and self-update through `multica.s3.cofire.cn` when
+  # GitHub is unreachable. Enabled by setting DOMESTIC_DOWNLOAD_S3_BUCKET and
+  # injecting DOMESTIC_DOWNLOAD_S3_ACCESS_KEY_ID/_SECRET_ACCESS_KEY.
+  sync-domestic-downloads:
+    needs: [verify, release, desktop]
+    if: ${{ vars.DOMESTIC_DOWNLOAD_S3_BUCKET != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      S3_BUCKET: ${{ vars.DOMESTIC_DOWNLOAD_S3_BUCKET }}
+      S3_ENDPOINT: ${{ vars.DOMESTIC_DOWNLOAD_S3_ENDPOINT || 'https://s3.cofire.cn' }}
+      S3_PREFIX: download
+    steps:
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.verify.outputs.tag_name }}
+        run: |
+          mkdir -p /tmp/domestic-downloads
+          gh release download "$TAG_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dir /tmp/domestic-downloads \
+            --clobber
+
+      - name: Write domestic manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.verify.outputs.tag_name }}
+        run: |
+          gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" \
+            --json tagName,publishedAt,assets \
+            --jq '{ version: .tagName, publishedAt: .publishedAt, assets: [.assets[] | { name, size }] }' \
+            > /tmp/domestic-downloads/latest.json
+
+      - name: Sync to domestic S3
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.DOMESTIC_DOWNLOAD_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DOMESTIC_DOWNLOAD_S3_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-east-1
+        run: |
+          aws s3 sync /tmp/domestic-downloads \
+            "s3://${S3_BUCKET}/${S3_PREFIX}/" \
+            --endpoint-url "${S3_ENDPOINT}" \
+            --no-progress
 
   promote:
     needs: [verify, desktop]

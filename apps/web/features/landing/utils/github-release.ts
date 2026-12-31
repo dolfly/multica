@@ -1,4 +1,9 @@
 import {
+  domesticDownloadBaseUrl,
+  fetchDomesticRelease,
+  rewriteAssetsToDomestic,
+} from "./domestic-release";
+import {
   ALL_REQUIRED_ASSET_KEYS,
   REQUIRED_ASSET_KEYS_NO_MAC,
   hasCompleteAssetSet,
@@ -17,9 +22,9 @@ import {
  * /download costs at most one GitHub API call per region per 5 minutes.
  *
  * Desktop assets don't all land at the same time: CI uploads Linux and
- * Windows within a minute of each other, but macOS is packaged manually
- * (notarization credentials aren't wired into CI yet) and lands tens of
- * minutes later. A packaging job can also fail outright and leave a
+ * Windows within a minute of each other, but macOS is packaged only when
+ * Apple signing/notarization is enabled (APPLE_SIGNING_ENABLED) and lands
+ * tens of minutes later. A packaging job can also fail outright and leave a
  * release permanently short of some platforms. Either way the newest
  * release is not always the newest *downloadable* one, so we pull a
  * short window of recent releases and show the newest whose desktop
@@ -117,20 +122,28 @@ export async function fetchLatestRelease(): Promise<LatestRelease> {
     const candidates = data.filter((r) => !r.draft);
     const chosen = pickRelease(candidates);
     if (!chosen) {
-      return emptyRelease();
+      // GitHub is reachable but has no usable desktop release. A domestic
+      // mirror may still carry one (synced by a later job, or for a repo
+      // whose GitHub releases never complete) — prefer it over an empty page.
+      return await domesticOrEmptyRelease();
     }
 
+    const domesticBase = domesticDownloadBaseUrl();
     return {
       version: chosen.release.tag_name ?? null,
       publishedAt: chosen.release.published_at ?? null,
       htmlUrl: chosen.release.html_url ?? null,
       releasesPageUrl: githubReleasesPageUrl(),
-      assets: chosen.assets,
+      assets: domesticBase
+        ? rewriteAssetsToDomestic(chosen.assets, domesticBase)
+        : chosen.assets,
       sizes: parseReleaseAssetSizes(chosen.release.assets ?? []),
     };
   } catch (err) {
     console.warn("[download] fetchLatestRelease failed:", err);
-    return emptyRelease();
+    // GitHub unreachable (network, rate limit, timeout): fall back to the
+    // domestic mirror's manifest when one is configured.
+    return await domesticOrEmptyRelease();
   } finally {
     clearTimeout(timer);
   }
@@ -155,9 +168,10 @@ function pickRelease(
     assets: parseReleaseAssets(release.assets ?? []),
   }));
 
-  // Mac packaging is manual (notarization isn't wired into CI), so the
-  // newest release can lag Mac by minutes, and forks never publish Mac at
-  // all. Require Mac only when the candidate window actually contains Mac
+  // Mac packaging needs Apple signing/notarization (enabled only when
+  // APPLE_SIGNING_ENABLED is set), so the newest release can lag Mac by
+  // minutes, and forks without Apple credentials never publish Mac at all.
+  // Require Mac only when the candidate window actually contains Mac
   // artifacts — forks then only need the eight Windows/Linux artifacts.
   const requireMac = parsed.some((c) => hasMacAsset(c.assets));
   const required = requireMac ? ALL_REQUIRED_ASSET_KEYS : REQUIRED_ASSET_KEYS_NO_MAC;
@@ -185,5 +199,27 @@ function emptyRelease(): LatestRelease {
     releasesPageUrl: githubReleasesPageUrl(),
     assets: {},
     sizes: {},
+  };
+}
+
+/**
+ * Resolve the download release from the domestic mirror when one is
+ * configured; otherwise fall back to the empty shape. Used both when GitHub
+ * is unreachable and when GitHub has no complete desktop release.
+ */
+async function domesticOrEmptyRelease(): Promise<LatestRelease> {
+  const domesticBase = domesticDownloadBaseUrl();
+  if (!domesticBase) return emptyRelease();
+
+  const domestic = await fetchDomesticRelease(domesticBase);
+  if (!domestic) return emptyRelease();
+
+  return {
+    version: domestic.version,
+    publishedAt: domestic.publishedAt,
+    htmlUrl: null,
+    releasesPageUrl: githubReleasesPageUrl(),
+    assets: domestic.assets,
+    sizes: domestic.sizes,
   };
 }

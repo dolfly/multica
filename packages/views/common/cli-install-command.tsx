@@ -7,6 +7,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "@multica/ui/components/ui/tabs";
+import { buildCliInstallCommands } from "./install-source";
 
 /**
  * The Multica CLI install commands, one per platform family.
@@ -16,13 +17,12 @@ import {
  * commands from here instead of each hardcoding a string, which is how Windows
  * silently went missing from all of them while scripts/install.ps1 sat in the
  * repo. The scripts' own headers are the source of truth.
+ *
+ * The command targets the fork repo (dolfly/multica) by default so a
+ * self-hosted deploy installs its own CLI; see ./install-source for the
+ * NEXT_PUBLIC_MULTICA_REPO override.
  */
-export const CLI_INSTALL_COMMANDS = {
-  macosLinux:
-    "curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash",
-  windows:
-    "irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex",
-} as const;
+export const CLI_INSTALL_COMMANDS = buildCliInstallCommands();
 
 export type CliInstallPlatform = keyof typeof CLI_INSTALL_COMMANDS;
 

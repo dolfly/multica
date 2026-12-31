@@ -14,6 +14,7 @@ import {
 } from "./updater-preferences";
 import type { DaemonInstallPrep } from "./update-install-gate";
 import { classifyUpdaterError } from "./updater-errors";
+import { shouldFallbackToDomestic } from "./update-fallback";
 import { type DialogLocale, resolveDialogLocale } from "./dialog-locale";
 
 // Silent background updates: electron-updater downloads on its own as soon
@@ -78,6 +79,8 @@ export interface SetupAutoUpdaterOptions {
   platform?: NodeJS.Platform;
   onDownloadStateChange?: (state: UpdaterDownloadState) => void;
   getPreferredPromptWindow?: () => BrowserWindow | null;
+  /** Domestic update feed to fall back to when GitHub is unreachable. */
+  domesticUpdateFeedUrl?: string;
 }
 
 export interface AutoUpdaterController {
@@ -243,9 +246,39 @@ export function setupAutoUpdater(
   };
   // Startup, periodic, and manual checks share one in-flight metadata request.
   let inFlightCheck: ReturnType<typeof autoUpdater.checkForUpdates> | null = null;
+  let usingDomesticFeed = false;
+  const domesticUpdateFeedUrl = options.domesticUpdateFeedUrl;
+
+  // One metadata request against the primary (GitHub) feed, with a single
+  // retry against the domestic mirror when the failure is a network error.
+  // `usingDomesticFeed` latches so a broken mirror never loops back onto
+  // itself.
+  async function performCheck(): Promise<Awaited<ReturnType<typeof autoUpdater.checkForUpdates>>> {
+    try {
+      return await autoUpdater.checkForUpdates();
+    } catch (err) {
+      if (
+        !usingDomesticFeed &&
+        domesticUpdateFeedUrl &&
+        shouldFallbackToDomestic(err)
+      ) {
+        usingDomesticFeed = true;
+        console.warn(
+          "[updater] GitHub update feed unreachable; falling back to domestic mirror",
+        );
+        autoUpdater.setFeedURL({
+          provider: "generic",
+          url: domesticUpdateFeedUrl,
+        });
+        return await autoUpdater.checkForUpdates();
+      }
+      throw err;
+    }
+  }
+
   function checkForUpdatesOnce(): ReturnType<typeof autoUpdater.checkForUpdates> {
     if (inFlightCheck) return inFlightCheck;
-    const pending = autoUpdater.checkForUpdates().then((result) => {
+    const pending = performCheck().then((result) => {
       // Metadata resolves before the automatic download. Handle rejection even
       // when a provider does not emit an error event for that failure.
       void result?.downloadPromise?.catch((err) => {

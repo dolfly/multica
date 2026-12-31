@@ -27,7 +27,7 @@ WeCom is currently unavailable on Multica Cloud. On self-hosted deployments, it 
 
 ### InfoFlow
 
-InfoFlow installs from an AppKey and an AppSecret copied out of the InfoFlow admin console, and Multica holds one WebSocket per installation. Direct messages and @-mentions in a group both reach the agent, and `/issue`, `/new` and `/clear` behave as they do on the other channels.
+InfoFlow installs from an AppKey and an AppSecret copied out of the InfoFlow admin console, and Multica holds one WebSocket per installation. Direct messages and @-mentions in a group both reach the agent, and `/issue`, `/new` and `/clear` behave as they do on the other channels. See the [InfoFlow Bot integration](/infoflow-bot-integration) guide for step-by-step setup.
 
 When the server has object storage configured, images, voice and files are passed to the agent as attachments, and the files the agent produces go back into the same chat. Markdown answers arrive as a dynamic card; when the robot has not been approved for cards, the same answer goes out as a Markdown message instead.
 
@@ -52,6 +52,7 @@ Step-by-step guides:
 - [DingTalk Bot integration](/dingtalk-bot-integration)
 - [Telegram Bot integration](/telegram-bot-integration)
 - [WeChat Bot integration](/weixin-bot-integration)
+- [InfoFlow Bot integration](/infoflow-bot-integration)
 
 ## How a message is processed
 

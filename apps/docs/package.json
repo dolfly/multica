@@ -34,6 +34,7 @@
     "remark-gfm": "catalog:",
     "remark-mdx": "catalog:",
     "remark-parse": "catalog:",
+    "remark-stringify": "catalog:",
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "unified": "catalog:",

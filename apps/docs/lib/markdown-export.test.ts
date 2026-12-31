@@ -110,7 +110,7 @@ Retry.`);
     expect(markdown).toBe(`[Video: Intro](https://www.bilibili.com/video/BV1cv7Y6gEg7/)
 
 - [Discord](https://discord.gg/W8gYBn226t): Chat.
-- [GitHub](https://github.com/multica-ai/multica): Code.
+- [GitHub](https://github.com/dolfly/multica): Code.
 - [X](https://x.com/MulticaAI): News.`);
   });
 

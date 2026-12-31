@@ -6,11 +6,11 @@ import { configStore } from "@multica/core/config";
 import enCommon from "../../locales/en/common.json";
 import enOnboarding from "../../locales/en/onboarding.json";
 import { CliInstallInstructions } from "./cli-install-instructions";
+import { CLI_INSTALL_COMMANDS } from "../../common/cli-install-command";
 
 const TEST_RESOURCES = { en: { common: enCommon, onboarding: enOnboarding } };
 
-const WINDOWS_CMD =
-  "irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex";
+const WINDOWS_CMD = CLI_INSTALL_COMMANDS.windows;
 
 const clipboard = vi.hoisted(() => ({ copyText: vi.fn() }));
 vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: clipboard.copyText }));

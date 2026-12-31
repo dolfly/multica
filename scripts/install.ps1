@@ -1,10 +1,10 @@
 # Multica installer for Windows - one command to get started.
 #
 # Install CLI (default): connects to multica.ai
-#   irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/dolfly/multica/dev/scripts/install.ps1 | iex
 #
 # Self-host: starts a local Multica server + installs CLI + configures
-#   $env:MULTICA_MODE="local"; irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+#   $env:MULTICA_MODE="local"; irm https://raw.githubusercontent.com/dolfly/multica/dev/scripts/install.ps1 | iex
 #
 
 $ErrorActionPreference = "Stop"
@@ -12,8 +12,17 @@ $ErrorActionPreference = "Stop"
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-$RepoUrl       = "https://github.com/multica-ai/multica.git"
-$RepoWebUrl    = "https://github.com/multica-ai/multica"
+# Repo whose releases/scripts back this installer. Defaults to the fork
+# (dolfly/multica) so a self-hosted deploy installs its own published CLI
+# rather than the official upstream. Override with $env:MULTICA_REPO.
+$Repo          = if ($env:MULTICA_REPO) { $env:MULTICA_REPO.Trim() } else { "dolfly/multica" }
+# Branch whose scripts/ back this installer. The fork keeps `main` as an exact
+# upstream mirror (never receives fork changes), so pull from `dev` — `main`
+# would still serve the upstream script that downloads the official CLI.
+$RepoBranch    = if ($env:MULTICA_REPO_BRANCH) { $env:MULTICA_REPO_BRANCH.Trim() } else { "dev" }
+$RepoUrl       = "https://github.com/$Repo.git"
+$RepoWebUrl    = "https://github.com/$Repo"
+$RawScriptsUrl = "https://raw.githubusercontent.com/$Repo/$RepoBranch/scripts"
 $DefaultInstallDir = Join-Path $env:USERPROFILE ".multica\server"
 $InstallDir    = if ($env:MULTICA_INSTALL_DIR) { $env:MULTICA_INSTALL_DIR } else { $DefaultInstallDir }
 
@@ -209,39 +218,22 @@ function Assert-ComposeSupportsSelfHost {
     }
 }
 
-# Latest release tag, or $null when it cannot be determined. Like install.sh,
-# this reads it from the releases page redirect: api.github.com allows only 60
-# anonymous requests an hour per IP. HttpWebRequest is the one client that exposes
-# a redirect the same way in Windows PowerShell 5.1 and PowerShell 7. The target
-# must be a release page on the same site; other redirects there are followed, as
-# after a repository rename.
+# Latest release tag, or $null when it cannot be determined. The fork publishes
+# only `vX.Y.Z-fix.N` prereleases, so GitHub's /releases/latest (which redirects
+# only for stable releases) resolves to the releases list and the old redirect
+# parse produced nothing. List releases instead and take the newest published
+# tag: the unauthenticated list endpoint hides drafts and keeps prereleases,
+# which is exactly what the fork needs.
 function Get-LatestVersion {
-    param([string]$ReleasesUrl = "$RepoWebUrl/releases")
-
     try {
-        $origin = [System.Uri]"$ReleasesUrl/latest"
-        $uri = $origin
-        for ($hop = 0; $hop -lt 10; $hop++) {
-            $request = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($uri)
-            $request.AllowAutoRedirect = $false
-            $request.Timeout = 10000
-            $response = $request.GetResponse()
-            try {
-                $status = [int]$response.StatusCode
-                $location = $response.Headers["Location"]
-            } finally {
-                $response.Close()
-            }
-            if (@(301, 302, 303, 307, 308) -notcontains $status -or -not $location) {
-                return $null
-            }
-            $uri = New-Object System.Uri -ArgumentList $uri, $location
-            if ($uri.Scheme -ne $origin.Scheme -or $uri.Authority -ne $origin.Authority) {
-                return $null
-            }
-            if ($uri.AbsolutePath -cmatch '^/[^/]+/[^/]+/releases/tag/(v[0-9]+\.[0-9]+\.[0-9]+)\z') {
-                return $Matches[1]
-            }
+        $headers = @{
+            "Accept"     = "application/vnd.github+json"
+            "User-Agent" = "multica-installer"
+        }
+        $releases = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases?per_page=5" -Headers $headers -UseBasicParsing -TimeoutSec 10)
+        foreach ($r in $releases) {
+            if ($r.draft) { continue }
+            if ($r.tag_name) { return [string]$r.tag_name }
         }
         return $null
     } catch {
@@ -459,7 +451,7 @@ function Install-CliBinary {
 
     $version = $latest.TrimStart('v')
     $releaseAsset = "multica-cli-$version-windows-$arch.zip"
-    $releaseUrl = "https://github.com/multica-ai/multica/releases/download/$latest"
+    $releaseUrl = "$RepoWebUrl/releases/download/$latest"
     $binDir = Join-Path $env:USERPROFILE ".multica\bin"
 
     # One directory per run, so concurrent installs cannot swap each other's
@@ -706,7 +698,7 @@ function Start-DefaultInstall {
     Write-Host "     multica setup self-host      " -NoNewline; Write-Host "# Connect to a self-hosted server" -ForegroundColor DarkGray
     Write-Host ""
     Write-Host "  Self-hosting? Install the server first:"
-    Write-Host '     $env:MULTICA_MODE="with-server"; irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex'
+    Write-Host "     `$env:MULTICA_MODE=`"with-server`"; irm $RawScriptsUrl/install.ps1 | iex"
     Write-Host ""
 }
 
@@ -748,7 +740,7 @@ function Start-LocalInstall {
     Write-Host "  or read the generated code from backend logs when Resend is unset."
     Write-Host ""
     Write-Host "  To stop all services:"
-    Write-Host '     $env:MULTICA_MODE="stop"; irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex'
+    Write-Host "     `$env:MULTICA_MODE=`"stop`"; irm $RawScriptsUrl/install.ps1 | iex"
     Write-Host ""
 }
 
