@@ -54,6 +54,22 @@ spec:
             - name: GOOGLE_ANALYTICS_ID
               value: {{ .Values.frontend.config.googleAnalyticsId | quote }}
             {{- end }}
+            {{- if .Values.frontend.config.publicSiteUrl }}
+            - name: NEXT_PUBLIC_SITE_URL
+              value: {{ .Values.frontend.config.publicSiteUrl | quote }}
+            {{- end }}
+            {{- if .Values.frontend.config.domesticDownloadBaseUrl }}
+            - name: DOMESTIC_DOWNLOAD_BASE_URL
+              value: {{ .Values.frontend.config.domesticDownloadBaseUrl | quote }}
+            {{- end }}
+            {{- if .Values.frontend.config.tongjiScriptSrc }}
+            - name: TONGJI_SCRIPT_SRC
+              value: {{ .Values.frontend.config.tongjiScriptSrc | quote }}
+            {{- end }}
+            {{- if .Values.frontend.config.tongjiWebsiteId }}
+            - name: TONGJI_WEBSITE_ID
+              value: {{ .Values.frontend.config.tongjiWebsiteId | quote }}
+            {{- end }}
           resources:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
       {{- with .Values.frontend.affinity }}

@@ -281,6 +281,15 @@ frontend:
     publicWsUrl: ""
     # Optional GA4 Measurement ID (G-XXXXXXXXXX). Empty keeps gtag.js off.
     googleAnalyticsId: ""
+    # Optional canonical public origin (e.g. https://multica.cofire.cn). Used
+    # for metadataBase / sitemap / robots / structured data.
+    publicSiteUrl: ""
+    # Optional domestic download mirror (multica.s3.cofire.cn/download) synced
+    # by the release workflow. Empty downloads straight from GitHub Releases.
+    domesticDownloadBaseUrl: ""
+    # Self-hosted analytics (optional). Both must be set to load the script.
+    tongjiScriptSrc: ""
+    tongjiWebsiteId: ""
   # Compatibility shim for legacy multica-web images built before runtime
   # URL rewrites. New images do not need this unprefixed Service.
   compatibility:
