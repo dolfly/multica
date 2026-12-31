@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { CLI_INSTALL_COMMANDS } from "@multica/views/common/cli-install-command";
 import { CliSection } from "./cli-section";
 
 vi.mock("../../i18n", () => ({
@@ -23,8 +24,7 @@ vi.mock("../../i18n", () => ({
   }),
 }));
 
-const WINDOWS_CMD =
-  "irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex";
+const WINDOWS_CMD = CLI_INSTALL_COMMANDS.windows;
 
 describe("CliSection", () => {
   // The switch itself is covered in @multica/views; this checks the landing

@@ -61,10 +61,11 @@ function Hero() {
 const INSTALL: { title: string; body: string; code: CodeVariant[] }[] = [
   {
     title: "Install it",
-    body: "One line in a terminal on macOS and Linux, or in PowerShell on Windows.",
+    body: "One line in a terminal on macOS and Linux, or in PowerShell on Windows — or through Homebrew.",
     code: [
       { label: "macOS / Linux", code: CLI_COMMANDS.macosLinux },
       { label: "Windows", code: CLI_COMMANDS.windows },
+      { label: "Homebrew", code: CLI_COMMANDS.homebrew },
     ],
   },
   {

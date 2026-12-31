@@ -85,10 +85,10 @@ jobs:
     needs: verify
     # GoReleaser publishes the CLI archives (legacy + versioned names, plus
     # checksums.txt) to the GitHub release in every repo, forks included, so
-    # `multica` installs keep working from a fork release. Only the canonical
-    # upstream repo has HOMEBREW_TAP_GITHUB_TOKEN and should push the formula to
-    # `multica-ai/homebrew-tap`; forks skip that pipe explicitly instead of
-    # failing the whole job with a 401 against the upstream tap.
+    # `multica` installs keep working from a fork release. The Homebrew formula
+    # is pushed to the tap whenever HOMEBREW_TAP_GITHUB_TOKEN is present (the
+    # tap owner follows the repo owner, so forks publish to their own tap);
+    # without that token the job skips the pipe instead of failing with a 401.
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -115,11 +115,14 @@ jobs:
           version: "~> v2"
           # GHA expressions return the last evaluated operand, so the whole
           # argument list is selected here (a bare `''` would be falsy and fall
-          # through to the fork branch).
-          args: ${{ github.repository_owner == 'multica-ai' && 'release --clean' || 'release --clean --skip=homebrew' }}
+          # through to the skip branch). The formula pipe runs only when a tap
+          # token is configured, for upstream and forks alike.
+          args: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN != '' && 'release --clean' || 'release --clean --skip=homebrew' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          HOMEBREW_TAP_OWNER: ${{ vars.HOMEBREW_TAP_OWNER || github.repository_owner }}
+          HOMEBREW_TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'homebrew-tap' }}
 
   # Multi-arch images are built natively per platform on dedicated runners
   # (amd64 on ubuntu-latest, arm64 on ubuntu-24.04-arm) and merged into a

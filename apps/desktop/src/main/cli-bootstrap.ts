@@ -26,8 +26,34 @@ function cliReleaseRepo(): string {
     : DEFAULT_CLI_REPO;
 }
 
-function githubLatestBase(): string {
-  return `https://github.com/${cliReleaseRepo()}/releases/latest/download`;
+function githubDownloadBase(tag: string): string {
+  return `https://github.com/${cliReleaseRepo()}/releases/download/${tag}`;
+}
+
+// The fork publishes only `vX.Y.Z-fix.N` prereleases, so GitHub's
+// /releases/latest (which redirects only for stable releases) is a 404 and the
+// old `/releases/latest/download/...` URL could never resolve. List releases
+// instead and take the newest published tag: the unauthenticated list endpoint
+// hides drafts and keeps prereleases.
+async function resolveLatestReleaseTag(): Promise<string> {
+  const url = `https://api.github.com/repos/${cliReleaseRepo()}/releases?per_page=5`;
+  const res = await net.fetch(url, {
+    headers: { Accept: "application/vnd.github+json" },
+  });
+  if (!res.ok) {
+    throw new Error(
+      `GitHub releases list failed: ${res.status} ${res.statusText}`,
+    );
+  }
+  const releases = (await res.json()) as Array<{
+    tag_name?: string;
+    draft?: boolean;
+  }>;
+  const newest = releases.find((r) => !r.draft && r.tag_name);
+  if (!newest?.tag_name) {
+    throw new Error("no published release found");
+  }
+  return newest.tag_name;
 }
 
 function binaryName(): string {
@@ -57,8 +83,8 @@ async function downloadToFile(url: string, dest: string): Promise<void> {
 
 // Fetch goreleaser's published checksums.txt and parse it into a
 // filename → sha256 lookup. Format is `<hex>  <filename>` per line.
-async function fetchChecksums(): Promise<Map<string, string>> {
-  const url = `${githubLatestBase()}/checksums.txt`;
+async function fetchChecksums(base: string): Promise<Map<string, string>> {
+  const url = `${base}/checksums.txt`;
   const res = await net.fetch(url, { redirect: "follow" });
   if (!res.ok) {
     throw new Error(
@@ -105,7 +131,9 @@ async function extractArchive(archive: string, dest: string): Promise<void> {
 
 async function installFresh(): Promise<string> {
   const target = managedCliPath();
-  const checksums = await fetchChecksums();
+  const tag = await resolveLatestReleaseTag();
+  const base = githubDownloadBase(tag);
+  const checksums = await fetchChecksums(base);
   const assetName = selectPlatformReleaseAssetName(checksums.keys());
   const expectedChecksum = checksums.get(assetName);
   if (!expectedChecksum) {
@@ -113,7 +141,7 @@ async function installFresh(): Promise<string> {
       `no checksum for ${assetName} in checksums.txt — refusing to install unverified binary`,
     );
   }
-  const url = `${githubLatestBase()}/${assetName}`;
+  const url = `${base}/${assetName}`;
 
   const workDir = join(tmpdir(), `multica-cli-${Date.now()}`);
   await mkdir(workDir, { recursive: true });

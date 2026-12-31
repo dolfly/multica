@@ -2,10 +2,10 @@
 # Multica installer — installs the CLI and optionally provisions a self-host server.
 #
 # Install / upgrade CLI only:
-#   curl -fsSL https://raw.githubusercontent.com/dolfly/multica/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/dolfly/multica/dev/scripts/install.sh | bash
 #
 # Install CLI + provision self-host server:
-#   curl -fsSL https://raw.githubusercontent.com/dolfly/multica/main/scripts/install.sh | bash -s -- --with-server
+#   curl -fsSL https://raw.githubusercontent.com/dolfly/multica/dev/scripts/install.sh | bash -s -- --with-server
 #
 # After installation, run `multica setup` to configure your environment.
 #
@@ -18,14 +18,22 @@ set -euo pipefail
 # (dolfly/multica) so a self-hosted deploy installs its own published CLI
 # rather than the official upstream. Override with MULTICA_REPO="owner/repo".
 MULTICA_REPO="${MULTICA_REPO:-dolfly/multica}"
+# Branch whose scripts/ back this installer. The fork keeps `main` as an exact
+# upstream mirror (never receives fork changes), so the installer must pull from
+# `dev` — `main` would still serve the upstream script that downloads the
+# official CLI. Override with MULTICA_REPO_BRANCH for a repo that publishes on
+# another branch.
+MULTICA_REPO_BRANCH="${MULTICA_REPO_BRANCH:-dev}"
 REPO_URL="https://github.com/${MULTICA_REPO}.git"
 REPO_WEB_URL="https://github.com/${MULTICA_REPO}"  # without .git, for GitHub web APIs
-RAW_SCRIPTS_URL="https://raw.githubusercontent.com/${MULTICA_REPO}/main/scripts"
+RAW_SCRIPTS_URL="https://raw.githubusercontent.com/${MULTICA_REPO}/${MULTICA_REPO_BRANCH}/scripts"
 INSTALL_SCRIPT_URL="${RAW_SCRIPTS_URL}/install.sh"
 INSTALL_DIR="${MULTICA_INSTALL_DIR:-$HOME/.multica/server}"
-# Homebrew tap (owner/tap/formula). Empty = no Homebrew support; the fork
-# publishes no tap, so installs go straight to the GitHub Releases binary.
-BREW_PACKAGE="${MULTICA_BREW_PACKAGE:-}"
+# Homebrew tap (owner/tap/formula). The tap owner defaults to the repo owner
+# (`dolfly/tap/multica` for `dolfly/multica`), so the formula tracks the same
+# fork as the scripts and release binaries. Override with MULTICA_BREW_PACKAGE;
+# empty = no Homebrew support.
+BREW_PACKAGE="${MULTICA_BREW_PACKAGE:-${MULTICA_REPO%/*}/tap/multica}"
 UPDATE_PERMISSION_DOCS="https://multica.ai/docs/troubleshooting#cli-update-fails-with-permission-denied"
 
 # Host ports Compose reported after `up -d`; set by setup_server and reused by
@@ -269,9 +277,9 @@ install_cli_brew() {
 install_cli_binary() {
   info "Installing Multica CLI from GitHub Releases..."
 
-  # Get latest release tag
+  # Get latest release tag (via the releases list — see get_latest_version).
   local latest
-  latest=$(curl -sI "$REPO_WEB_URL/releases/latest" 2>/dev/null | grep -i '^location:' | sed 's/.*tag\///' | tr -d '\r\n' || true)
+  latest=$(get_latest_version)
   if [ -z "$latest" ]; then
     fail "Could not determine latest release. Check your network connection."
   fi
@@ -358,8 +366,18 @@ print_path_step() {
 }
 
 get_latest_version() {
-  # grep exits 1 when no match; use `|| true` to avoid triggering pipefail
-  curl -sI "$REPO_WEB_URL/releases/latest" 2>/dev/null | grep -i '^location:' | sed 's/.*tag\///' | tr -d '\r\n' || true
+  # The fork publishes only `vX.Y.Z-fix.N` prereleases, so GitHub's
+  # /releases/latest (which redirects only for stable releases) resolves to the
+  # releases list and the old location-header parse produced garbage. List
+  # releases instead and take the newest published tag: the unauthenticated
+  # list endpoint hides drafts and keeps prereleases, which is exactly what the
+  # fork needs.
+  # `|| true` so the empty result (no releases / network failure) does not trip
+  # `set -o pipefail`.
+  curl -fsSL "https://api.github.com/repos/${MULTICA_REPO}/releases?per_page=5" 2>/dev/null \
+    | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' \
+    | head -n 1 \
+    || true
 }
 
 get_selfhost_ref() {

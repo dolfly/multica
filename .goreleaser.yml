@@ -84,12 +84,12 @@ brews:
     ids:
       - versioned
     repository:
-      owner: multica-ai
-      name: homebrew-tap
+      owner: "{{ .Env.HOMEBREW_TAP_OWNER }}"
+      name: "{{ .Env.HOMEBREW_TAP_REPO }}"
       branch: main
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
     directory: Formula
-    homepage: "https://github.com/multica-ai/multica"
+    homepage: "https://github.com/{{ .Env.HOMEBREW_TAP_OWNER }}/multica"
     description: "Multica CLI — local agent runtime and management tool for the Multica platform"
     # No license stanza: Multica ships under the Multica License (Apache 2.0
     # terms with additional conditions, see LICENSE), which has no SPDX

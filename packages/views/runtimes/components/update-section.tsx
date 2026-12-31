@@ -23,7 +23,7 @@ let cachedAt = 0;
 // official upstream. See install-source for the NEXT_PUBLIC_MULTICA_REPO
 // override (defaults to dolfly/multica).
 function githubReleasesUrl(): string {
-  return `https://api.github.com/repos/${resolveInstallRepo()}/releases/latest`;
+  return `https://api.github.com/repos/${resolveInstallRepo()}/releases?per_page=5`;
 }
 
 async function fetchLatestVersion(): Promise<string | null> {
@@ -35,8 +35,15 @@ async function fetchLatestVersion(): Promise<string | null> {
       headers: { Accept: "application/vnd.github+json" },
     });
     if (!resp.ok) return null;
-    const data = await resp.json();
-    cachedLatestVersion = data.tag_name ?? null;
+    const releases = (await resp.json()) as Array<{
+      tag_name?: string;
+      draft?: boolean;
+    }>;
+    // Skip drafts; keep prereleases — the fork's channel is `vX.Y.Z-fix.N`,
+    // which GitHub marks prerelease, so `/releases/latest` never resolves for
+    // it and the newest published tag must come from the list endpoint.
+    const newest = releases.find((r) => !r.draft && r.tag_name);
+    cachedLatestVersion = newest?.tag_name ?? null;
     cachedAt = Date.now();
     return cachedLatestVersion;
   } catch {
