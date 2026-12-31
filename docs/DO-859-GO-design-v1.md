@@ -12,6 +12,7 @@
 1. **docs 内链指向官方**：全站 docs 正文/骨架里的 `multica.ai` / `github.com/multica-ai/multica` / `api.multica.ai` 内链在自建部署下应指向 fork 端点。
 2. **/download 国内不可达**：GitHub Releases 在国内不可达，需要国内 S3 镜像源 + 回退。
 3. **桌面自升级国内不可达**：electron-updater 的 GitHub feed 不可达时回退国内镜像。
+4. **CLI 安装/升级链指向官方**：安装脚本、一行安装命令 UI、桌面 CLI bootstrap 下载、运行时 CLI 升级检查均硬编码官方上游（TO 阻断项），改为配置驱动指向 fork。
 
 **范围外**（本卡不做）：`telemetry.multica.ai`（云遥测端点，非导航链接）、兄弟仓库（`multica-themes` / `multica-cli` / `multica-theme-sample`）、第三方外链。
 
@@ -49,7 +50,17 @@
 
 `GITHUB_ORIGIN = https://github.com/${GITHUB_REPO}`（`GITHUB_REPO` 默认 `dolfly/multica`）。自建且未显式设 `DOCS_API_ORIGIN` 时，`API_ORIGIN` 从 `DOCS_SITE_ORIGIN` 派生，否则 `https://api.multica.ai`。
 
-## 4. /download 国内镜像（③-下载）
+## 4. CLI 安装/升级链（TO 阻断项）
+
+安装脚本与产品内的一行安装命令、桌面 bootstrap 下载、运行时升级检查原先全部硬编码 `multica-ai/multica`。收敛到单一仓库源 `install-source.ts`，默认 `dolfly/multica`：
+
+- `packages/views/common/install-source.ts`：`resolveInstallRepo()`（`NEXT_PUBLIC_MULTICA_REPO` 覆盖，白名单 `owner/repo` 正则校验）+ `rawInstallScriptUrl()` + `buildCliInstallCommands()`。
+- `scripts/install.sh` / `install.ps1`：release / raw / clone URL 全部由 `MULTICA_REPO` 派生；Homebrew tap 改为可选（`MULTICA_BREW_PACKAGE`，默认空，fork 无 tap → 直装二进制）。
+- `cli-install-command.tsx` / `cli-page.tsx`：改读 `buildCliInstallCommands()`，去掉 Homebrew 入口（fork 无 tap）。
+- `apps/desktop/src/main/cli-bootstrap.ts`：`githubLatestBase()` 默认 fork，`MULTICA_REPO` 运行时覆盖（仅主进程 `process.env`）。
+- `packages/views/runtimes/components/update-section.tsx`：`githubReleasesUrl()` 用 `resolveInstallRepo()`，升级横幅反映 fork 自身 CLI 版本。
+
+## 5. /download 国内镜像（③-下载）
 
 `apps/web/features/landing/utils/github-release.ts` 的 `fetchLatestRelease()`（Next 服务端组件，`revalidate: 300`，超时 3000ms）：
 
@@ -63,7 +74,7 @@
 { "version": "v1.2.3-fix.1", "publishedAt": "...", "assets": [{ "name": "...", "size": 123 }] }
 ```
 
-## 5. 桌面自升级回退（③-桌面）
+## 6. 桌面自升级回退（③-桌面）
 
 `apps/desktop/src/main/update-fallback.ts`：
 
@@ -72,18 +83,20 @@
 
 `updater.ts` 的 `checkForUpdatesOnce()`：首次 `autoUpdater.checkForUpdates()` 失败且命中回退条件 → `setFeedURL({ provider: "generic", url: fallback })` 重试一次；`usingDomesticFeed` 锁存防镜像坏时回退到自身。`main-app.ts` 注入 `domesticUpdateFeedUrl`。
 
-## 6. CI / release（② + ③-同步）
+## 7. CI / release（② + ③-同步）
 
 `.github/workflows/release.yml`：
 
 - **`desktop` 矩阵** 增 `macos-14`，`Package Desktop installers (mac)` 步骤 `if: matrix.target == 'mac' && vars.APPLE_SIGNING_ENABLED == 'true'`，注入 `CSC_LINK` / `CSC_KEY_PASSWORD` / `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID` + `CSC_IDENTITY_AUTO_DISCOVERY: true`。未启用时 mac 为 no-op。
 - **`sync-domestic-downloads`**（`needs: [verify, release, desktop]`，`if: vars.DOMESTIC_DOWNLOAD_S3_BUCKET != ''`）：`gh release download` 全量资产 → `gh release view --json` 生成 `latest.json` → `aws s3 sync` 到 `s3://${bucket}/download/`（`--endpoint-url ${DOMESTIC_DOWNLOAD_S3_ENDPOINT || https://s3.cofire.cn}`）。
 
-## 7. 配置面（新增）
+## 8. 配置面（新增）
 
 | 键 | 位置 | 作用 | 默认 |
 | --- | --- | --- | --- |
 | `DOCS_SITE_ORIGIN` / `DOCS_API_ORIGIN` / `DOCS_GITHUB_REPO` | docs 构建 | 品牌链接重写目标 | `dolfly/multica`（repo） |
+| `MULTICA_REPO` | install 脚本 / 桌面主进程运行时 | 安装/升级链仓库 | `dolfly/multica` |
+| `NEXT_PUBLIC_MULTICA_REPO` | web 构建 | 一行安装命令仓库 | `dolfly/multica` |
 | `DOMESTIC_DOWNLOAD_BASE_URL` | web 运行时 | /download 国内镜像前缀 | 空（直连 GitHub） |
 | `VITE_UPDATE_FALLBACK_URL` | desktop 构建 | 自升级回退 feed | `https://multica.s3.cofire.cn/download/` |
 | `vars.APPLE_SIGNING_ENABLED` + Apple secrets | release CI | mac 签名/公证打包 | 关 |
@@ -91,17 +104,20 @@
 
 外部凭据（Apple 签名公证、S3 写）走平台注入，不落卡/代码/日志，不阻塞代码与 CI 配置。
 
-## 8. 测试策略
+## 9. 测试策略
 
+- `install-source.test.ts`：默认仓库、合法/非法 `NEXT_PUBLIC_MULTICA_REPO` 覆盖、raw URL 与一行命令生成。
+- `update-section.test.tsx` / `connect-remote-dialog.test.tsx`：升级横幅与「添加电脑」复制命令改读共享仓库源后回归（不再断言硬编码官方 URL）。
 - `brand-urls.test.ts`：默认值 + 各重写模式（含负向前瞻不误伤兄弟仓库、不误伤遥测域名）。
 - `remark-rewrite-brand-urls.test.ts`：link 目标 / 围栏 code / 行内 code / 纯文本四类节点重写。
 - `domestic-release.test.ts`：URL 解析、资产重写、manifest 拉取（超时/失败/畸形负载降级）。
 - `update-fallback.test.ts`：feed 解析、网络类错误判定。
 - 既有 `github-release.test.ts` / `markdown-export.test.ts` / `updater.test.ts` 回归。
 
-## 9. 验证结论
+## 10. 验证结论
 
 - docs：`vitest` 16 files / 1477 passed；`typecheck` passed；`mdx`（含 env 覆盖）passed；`build`（STANDALONE + env 覆盖）passed；产物残留扫描无 `multica.ai`（非遥测）/ 主仓库 / `api.multica.ai`。
 - web：`features/landing` 20 files / 107 passed；`typecheck` passed。
 - desktop：`vitest` 121 files / 1401 passed；`typecheck` passed。
-- `release.yml` YAML 语法校验通过。
+- views（CLI 链）：`install-source` + `cli-install-command` + `connect-remote-dialog` + `update-section` 4 files / 69 passed；`typecheck` passed；eslint 通过；`bash -n scripts/install.sh` passed。
+- `release.yml` YAML 语法校验通过；`docker-compose.selfhost.yml` / `values.yaml` YAML 校验通过。
