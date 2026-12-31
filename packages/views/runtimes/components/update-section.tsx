@@ -12,20 +12,26 @@ import { Button } from "@multica/ui/components/ui/button";
 import { api, ApiError } from "@multica/core/api";
 import type { RuntimeUpdate, RuntimeUpdateStatus } from "@multica/core/types";
 import { useT } from "../../i18n";
+import { resolveInstallRepo } from "../../common/install-source";
 
-const GITHUB_RELEASES_URL =
-  "https://api.github.com/repos/multica-ai/multica/releases/latest";
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 let cachedLatestVersion: string | null = null;
 let cachedAt = 0;
+
+// The update banner reflects the deployed fork's own CLI releases, not the
+// official upstream. See install-source for the NEXT_PUBLIC_MULTICA_REPO
+// override (defaults to dolfly/multica).
+function githubReleasesUrl(): string {
+  return `https://api.github.com/repos/${resolveInstallRepo()}/releases/latest`;
+}
 
 async function fetchLatestVersion(): Promise<string | null> {
   if (cachedLatestVersion && Date.now() - cachedAt < CACHE_TTL_MS) {
     return cachedLatestVersion;
   }
   try {
-    const resp = await fetch(GITHUB_RELEASES_URL, {
+    const resp = await fetch(githubReleasesUrl(), {
       headers: { Accept: "application/vnd.github+json" },
     });
     if (!resp.ok) return null;

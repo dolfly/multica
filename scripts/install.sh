@@ -2,10 +2,10 @@
 # Multica installer — installs the CLI and optionally provisions a self-host server.
 #
 # Install / upgrade CLI only:
-#   curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/dolfly/multica/main/scripts/install.sh | bash
 #
 # Install CLI + provision self-host server:
-#   curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --with-server
+#   curl -fsSL https://raw.githubusercontent.com/dolfly/multica/main/scripts/install.sh | bash -s -- --with-server
 #
 # After installation, run `multica setup` to configure your environment.
 #
@@ -14,10 +14,18 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-REPO_URL="https://github.com/multica-ai/multica.git"
-REPO_WEB_URL="https://github.com/multica-ai/multica"  # without .git, for GitHub web APIs
+# Repo whose releases/scripts back this installer. Defaults to the fork
+# (dolfly/multica) so a self-hosted deploy installs its own published CLI
+# rather than the official upstream. Override with MULTICA_REPO="owner/repo".
+MULTICA_REPO="${MULTICA_REPO:-dolfly/multica}"
+REPO_URL="https://github.com/${MULTICA_REPO}.git"
+REPO_WEB_URL="https://github.com/${MULTICA_REPO}"  # without .git, for GitHub web APIs
+RAW_SCRIPTS_URL="https://raw.githubusercontent.com/${MULTICA_REPO}/main/scripts"
+INSTALL_SCRIPT_URL="${RAW_SCRIPTS_URL}/install.sh"
 INSTALL_DIR="${MULTICA_INSTALL_DIR:-$HOME/.multica/server}"
-BREW_PACKAGE="multica-ai/tap/multica"
+# Homebrew tap (owner/tap/formula). Empty = no Homebrew support; the fork
+# publishes no tap, so installs go straight to the GitHub Releases binary.
+BREW_PACKAGE="${MULTICA_BREW_PACKAGE:-}"
 UPDATE_PERMISSION_DOCS="https://multica.ai/docs/troubleshooting#cli-update-fails-with-permission-denied"
 
 # Host ports Compose reported after `up -d`; set by setup_server and reused by
@@ -207,7 +215,7 @@ detect_os() {
     Linux)  OS="linux" ;;
     MINGW*|MSYS*|CYGWIN*)
             fail "This script does not support Windows. Use the PowerShell installer instead:
-  irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex" ;;
+  irm ${RAW_SCRIPTS_URL}/install.ps1 | iex" ;;
     *)      fail "Unsupported operating system: $(uname -s). Multica supports macOS, Linux, and Windows." ;;
   esac
 
@@ -235,7 +243,7 @@ install_cli_brew() {
   info "Installing Multica CLI via Homebrew..."
   local brew_log
   brew_log=$(mktemp)
-  if ! brew tap multica-ai/tap >"$brew_log" 2>&1; then
+  if ! brew tap "${BREW_PACKAGE%/*}" >"$brew_log" 2>&1; then
     warn "Failed to add Homebrew tap. Falling back to GitHub Releases binary install."
     _dump_brew_log "$brew_log"
     rm -f "$brew_log"
@@ -269,7 +277,7 @@ install_cli_binary() {
   fi
 
   local version="${latest#v}"
-  local url="https://github.com/multica-ai/multica/releases/download/${latest}/multica-cli-${version}-${OS}-${ARCH}.tar.gz"
+  local url="$REPO_WEB_URL/releases/download/${latest}/multica-cli-${version}-${OS}-${ARCH}.tar.gz"
   local tmp_dir
   tmp_dir=$(mktemp -d)
 
@@ -449,7 +457,7 @@ install_cli() {
     fi
 
     info "Multica CLI $current_ver installed, latest is $latest_ver — upgrading..."
-    if command_exists brew && brew list "$BREW_PACKAGE" >/dev/null 2>&1; then
+    if [ -n "$BREW_PACKAGE" ] && command_exists brew && brew list "$BREW_PACKAGE" >/dev/null 2>&1; then
       upgrade_cli_brew
     else
       install_cli_binary
@@ -461,7 +469,7 @@ install_cli() {
     return 0
   fi
 
-  if command_exists brew; then
+  if [ -n "$BREW_PACKAGE" ] && command_exists brew; then
     install_cli_brew || install_cli_binary
   else
     install_cli_binary
@@ -614,7 +622,7 @@ run_default() {
   printf "\n"
   print_remote_server_token_hint
   printf "  ${BOLD}Self-hosting?${RESET} Install the server first:\n"
-  printf "     curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --with-server\n"
+  printf "     curl -fsSL ${INSTALL_SCRIPT_URL} | bash -s -- --with-server\n"
   printf "\n"
 }
 
@@ -658,7 +666,7 @@ run_with_server() {
   printf "  or read the generated code from backend logs when Resend is unset.\n"
   printf "\n"
   printf "  ${BOLD}To stop all services:${RESET}\n"
-  printf "     curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --stop\n"
+  printf "     curl -fsSL ${INSTALL_SCRIPT_URL} | bash -s -- --stop\n"
   printf "\n"
 }
 

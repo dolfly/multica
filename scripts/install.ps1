@@ -1,10 +1,10 @@
 # Multica installer for Windows - one command to get started.
 #
 # Install CLI (default): connects to multica.ai
-#   irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/dolfly/multica/main/scripts/install.ps1 | iex
 #
 # Self-host: starts a local Multica server + installs CLI + configures
-#   $env:MULTICA_MODE="local"; irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+#   $env:MULTICA_MODE="local"; irm https://raw.githubusercontent.com/dolfly/multica/main/scripts/install.ps1 | iex
 #
 
 $ErrorActionPreference = "Stop"
@@ -12,8 +12,13 @@ $ErrorActionPreference = "Stop"
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-$RepoUrl       = "https://github.com/multica-ai/multica.git"
-$RepoWebUrl    = "https://github.com/multica-ai/multica"
+# Repo whose releases/scripts back this installer. Defaults to the fork
+# (dolfly/multica) so a self-hosted deploy installs its own published CLI
+# rather than the official upstream. Override with $env:MULTICA_REPO.
+$Repo          = if ($env:MULTICA_REPO) { $env:MULTICA_REPO.Trim() } else { "dolfly/multica" }
+$RepoUrl       = "https://github.com/$Repo.git"
+$RepoWebUrl    = "https://github.com/$Repo"
+$RawScriptsUrl = "https://raw.githubusercontent.com/$Repo/main/scripts"
 $DefaultInstallDir = Join-Path $env:USERPROFILE ".multica\server"
 $InstallDir    = if ($env:MULTICA_INSTALL_DIR) { $env:MULTICA_INSTALL_DIR } else { $DefaultInstallDir }
 
@@ -459,7 +464,7 @@ function Install-CliBinary {
 
     $version = $latest.TrimStart('v')
     $releaseAsset = "multica-cli-$version-windows-$arch.zip"
-    $releaseUrl = "https://github.com/multica-ai/multica/releases/download/$latest"
+    $releaseUrl = "$RepoWebUrl/releases/download/$latest"
     $binDir = Join-Path $env:USERPROFILE ".multica\bin"
 
     # One directory per run, so concurrent installs cannot swap each other's
@@ -706,7 +711,7 @@ function Start-DefaultInstall {
     Write-Host "     multica setup self-host      " -NoNewline; Write-Host "# Connect to a self-hosted server" -ForegroundColor DarkGray
     Write-Host ""
     Write-Host "  Self-hosting? Install the server first:"
-    Write-Host '     $env:MULTICA_MODE="with-server"; irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex'
+    Write-Host "     `$env:MULTICA_MODE=`"with-server`"; irm $RawScriptsUrl/install.ps1 | iex"
     Write-Host ""
 }
 
@@ -748,7 +753,7 @@ function Start-LocalInstall {
     Write-Host "  or read the generated code from backend logs when Resend is unset."
     Write-Host ""
     Write-Host "  To stop all services:"
-    Write-Host '     $env:MULTICA_MODE="stop"; irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex'
+    Write-Host "     `$env:MULTICA_MODE=`"stop`"; irm $RawScriptsUrl/install.ps1 | iex"
     Write-Host ""
 }
 
