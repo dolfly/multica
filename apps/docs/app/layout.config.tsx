@@ -2,6 +2,7 @@ import type { BaseLayoutProps } from "fumadocs-ui/layouts/shared";
 import { ArrowUpRight } from "@multica/ui/icons";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { MulticaWordmark } from "@multica/ui/components/common/multica-wordmark";
+import { GITHUB_ORIGIN, SITE_ORIGIN } from "@/lib/brand-urls";
 
 // Official GitHub Invertocat mark (Simple Icons). Matches
 // apps/web/features/landing/components/shared.tsx GitHubMark.
@@ -42,13 +43,13 @@ export const baseOptions: BaseLayoutProps = {
     {
       icon: <GitHubMark />,
       text: externalLinkText("GitHub"),
-      url: "https://github.com/multica-ai/multica",
+      url: GITHUB_ORIGIN,
       external: true,
     },
     {
       icon: <MulticaIcon />,
       text: externalLinkText("Multica"),
-      url: "https://multica.ai",
+      url: SITE_ORIGIN,
       external: true,
     },
   ],

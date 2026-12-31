@@ -3,6 +3,7 @@ import {
   type PlaceholderData,
 } from "fumadocs-core/mdx-plugins/remark-llms.runtime";
 import { i18n } from "./i18n";
+import { GITHUB_ORIGIN, rewriteBrandUrls } from "./brand-urls";
 
 // Loaded by `source.config.ts` at MDX compile time, so this module only uses
 // relative imports.
@@ -100,7 +101,7 @@ const MARKDOWN_RENDERERS: Record<
     block(
       [
         `- [Discord](https://discord.gg/W8gYBn226t): ${attributeText(attributes.discordDescription)}`,
-        `- [GitHub](https://github.com/multica-ai/multica): ${attributeText(attributes.githubDescription)}`,
+        `- [GitHub](${GITHUB_ORIGIN}): ${attributeText(attributes.githubDescription)}`,
         `- [X](https://x.com/MulticaAI): ${attributeText(attributes.xDescription)}`,
       ].join("\n"),
     ),
@@ -149,5 +150,9 @@ function localizedPath(href: string, lang: string): string {
 
 /** Turns a page's processed Markdown into the clean Markdown served to agents. */
 export async function renderPageMarkdown(processed: string, lang: string, docsUrl: string): Promise<string> {
-  return absolutizeMarkdownLinks(await renderPlaceholder(processed, MARKDOWN_RENDERERS), lang, docsUrl);
+  return absolutizeMarkdownLinks(
+    rewriteBrandUrls(await renderPlaceholder(processed, MARKDOWN_RENDERERS)),
+    lang,
+    docsUrl,
+  );
 }

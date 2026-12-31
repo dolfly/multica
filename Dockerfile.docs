@@ -61,6 +61,18 @@ ARG NEXT_PUBLIC_APP_VERSION=dev
 ENV NEXT_PUBLIC_APP_VERSION=$NEXT_PUBLIC_APP_VERSION
 ENV STANDALONE=true
 
+# Docs site origin + brand URL rewrites (apps/docs/lib/origin.ts and
+# apps/docs/lib/brand-urls.ts). Self-hosted deployments set these to the
+# deployment's own origin / fork repo so the compiled docs links point at the
+# fork instead of multica.ai / multica-ai/multica. Empty values keep the
+# brand defaults.
+ARG DOCS_SITE_ORIGIN
+ARG DOCS_API_ORIGIN
+ARG DOCS_GITHUB_REPO
+ENV DOCS_SITE_ORIGIN=${DOCS_SITE_ORIGIN} \
+    DOCS_API_ORIGIN=${DOCS_API_ORIGIN} \
+    DOCS_GITHUB_REPO=${DOCS_GITHUB_REPO}
+
 # Build the docs app (standalone output for minimal runtime)
 RUN NODE_OPTIONS=--max-old-space-size=6144 pnpm --filter @multica/docs build
 

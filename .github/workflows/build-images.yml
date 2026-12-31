@@ -17,6 +17,10 @@ on:
         description: "Per-file upload cap baked into the web client (bytes)"
         required: true
         default: "1073741824"
+      docs_site_origin:
+        description: "Docs site origin baked into the docs image (e.g. https://multica.cofire.cn); empty keeps the brand default"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -119,3 +123,5 @@ jobs:
           tags: ghcr.io/${{ github.repository_owner }}/multica-docs:${{ inputs.tag }}
           build-args: |
             NEXT_PUBLIC_APP_VERSION=${{ inputs.tag }}
+            DOCS_SITE_ORIGIN=${{ inputs.docs_site_origin }}
+            DOCS_GITHUB_REPO=${{ github.repository }}

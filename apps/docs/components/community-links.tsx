@@ -1,3 +1,5 @@
+import { GITHUB_ORIGIN } from "@/lib/brand-urls";
+
 type CommunityLinksProps = {
   discordDescription: string;
   githubDescription: string;
@@ -18,7 +20,7 @@ export function CommunityLinks({
     },
     {
       label: "GitHub",
-      href: "https://github.com/multica-ai/multica",
+      href: GITHUB_ORIGIN,
       description: githubDescription,
       Icon: GitHubMark,
     },

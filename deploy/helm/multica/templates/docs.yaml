@@ -34,8 +34,10 @@ spec:
             - name: PORT
               value: "3000"
             {{- with dig "config" "siteOrigin" nil .Values.docs }}
-            # Canonical origin used in the docs site's metadata / sitemap /
-            # robots. Omitted so the docs page derives it from the request host.
+            # Canonical origin the docs site uses for metadata / sitemap /
+            # robots and brand links (multica.ai → this origin). Baked into
+            # the image at build time via the DOCS_SITE_ORIGIN build arg;
+            # this runtime value only affects pages rendered on demand.
             - name: DOCS_SITE_ORIGIN
               value: {{ . | quote }}
             {{- end }}

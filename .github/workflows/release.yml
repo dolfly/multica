@@ -538,6 +538,8 @@ jobs:
           cache-to: type=gha,mode=max,scope=release-docs-${{ env.PLATFORM_PAIR }}
           build-args: |
             NEXT_PUBLIC_APP_VERSION=${{ needs.verify.outputs.tag_name }}
+            DOCS_SITE_ORIGIN=${{ vars.DOCS_SITE_ORIGIN }}
+            DOCS_GITHUB_REPO=${{ github.repository }}
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/multica-docs,push-by-digest=true,name-canonical=true,push=true
 
       - name: Export digest
