@@ -109,6 +109,30 @@ func TestWorkspacePathInvariant(t *testing.T) {
 	})
 }
 
+// TestWorkspacePathInvariantFalseEscapeWhenPathUnresolved is the DO-908
+// regression test for the blocking false-positive TO found: when the root is a
+// symlink (on Windows, a junction) but the in-root path contains a component
+// that does not exist yet, resolving only the root and comparing the path's
+// original spelling read a legal child as an escape. Both sides must resolve
+// their longest existing prefix and re-attach the tail lexically.
+func TestWorkspacePathInvariantFalseEscapeWhenPathUnresolved(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(base, "linked")
+	if err := os.Symlink(real, linked); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	// path is inside linked, but the tail components do not exist yet, so only
+	// the linked prefix is resolvable — the rest must be re-attached lexically.
+	inside := filepath.Join(linked, "workspace-ws", "task-not-created-yet", "workdir")
+	if err := ValidatePathWithinRoot(linked, inside); err != nil {
+		t.Fatalf("FALSE ESCAPE: in-root path %q refused: %v", inside, err)
+	}
+}
+
 // TestCwdInvariant is the acceptance test for DO-908 §9.5 invariant ①: the
 // agent's cwd must equal or sit inside its workspace path; a cwd outside it is
 // refused.

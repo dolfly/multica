@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // The three §9.5 path-safety invariants (DO-908, taken from Symphony's SPEC
@@ -107,15 +109,25 @@ func ValidatePathWithinRoot(root, path string) error {
 	if err != nil {
 		return fmt.Errorf("execenv: absolutize path %q: %w", path, err)
 	}
-	if realRoot, err := filepath.EvalSymlinks(rootAbs); err == nil {
-		rootAbs = realRoot
-	}
-	if realPath, err := filepath.EvalSymlinks(pathAbs); err == nil {
-		pathAbs = realPath
-	}
-	rel, err := filepath.Rel(rootAbs, pathAbs)
+	// Resolve both sides the SAME way: follow symlinks (and, on Windows,
+	// junctions and 8.3 short names) along the longest existing prefix and
+	// re-attach any not-yet-created tail lexically. Resolving root and path
+	// independently — resolving one side and keeping the other's spelling —
+	// makes a legal in-root path (through a symlinked/junction root with a
+	// component that does not exist yet) read as an escape. A side the kernel
+	// cannot place (util.ErrUnresolvablePath) must fail closed: "cannot say
+	// where it opens" is not "opens where the string says".
+	rootResolved, err := util.ResolveSymlinksBestEffort(rootAbs)
 	if err != nil {
-		return fmt.Errorf("execenv: relate %q to workspace root %q: %w", pathAbs, rootAbs, err)
+		return fmt.Errorf("execenv: resolve workspace root %q: %w", root, err)
+	}
+	pathResolved, err := util.ResolveSymlinksBestEffort(pathAbs)
+	if err != nil {
+		return fmt.Errorf("execenv: resolve path %q: %w", path, err)
+	}
+	rel, err := filepath.Rel(rootResolved, pathResolved)
+	if err != nil {
+		return fmt.Errorf("execenv: relate %q to workspace root %q: %w", pathResolved, rootResolved, err)
 	}
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return fmt.Errorf("execenv: path %q escapes workspace root %q", path, root)

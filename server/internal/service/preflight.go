@@ -26,7 +26,11 @@ func PreflightDispatch(in IssueTriggerInput) (field string, code dispatch.Reason
 	if !issue.WorkspaceID.Valid {
 		return "issue.workspace_id", dispatch.ReasonPreflightFailed
 	}
-	if !issue.ID.Valid {
+	// A brand-new issue has no ID yet: the row does not exist until the write
+	// lands, and the create preview path (MUL-3375) builds a synthetic db.Issue
+	// with ID unset. Only for creates is a missing ID a legal shape; any other
+	// write must already be bound to an existing issue row.
+	if !in.IsCreate && !issue.ID.Valid {
 		return "issue.id", dispatch.ReasonPreflightFailed
 	}
 

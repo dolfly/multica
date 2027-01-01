@@ -28,7 +28,7 @@
 | 校验 | 缺失字段名（日志用） |
 | --- | --- |
 | workspace 绑定缺失 | `issue.workspace_id` |
-| issue 主键缺失 | `issue.id` |
+| issue 主键缺失（仅非 create；create 预览时 issue 尚未落库，无 ID 为合法形态） | `issue.id` |
 | 目标只写了一半（agent/squad 类型但无 id） | `issue.assignee_id` |
 | 目标只写了一半（有 id 但无类型） | `issue.assignee_type` |
 
@@ -46,7 +46,7 @@
 | 不变量 | 函数 | 语义 |
 | --- | --- | --- |
 | ① cwd | `ValidateCwdWithinWorkspace(workspace, cwd)` | agent 启动前校验 cwd 在其 workspace 路径下，越界拒启 |
-| ② root | `ValidatePathWithinRoot(root, path)` | workspace 路径绝对化 + 前缀校验 + 拒绝 `..`/符号链接逃逸 |
+| ② root | `ValidatePathWithinRoot(root, path)` | 绝对化 + 两侧同法解析（最长可解析前缀逐级解析 + 不可解析尾段 lexical 追加）再前缀比较，拒绝 `..`/符号链接/交接点逃逸；任一侧 `ErrUnresolvablePath` 即 fail-closed |
 | ③ key | `SanitizeWorkspaceKey(key)` / `IsValidWorkspaceKey(key)` | 仅 `[A-Za-z0-9._-]`，其余换 `_`，被改动则追加 ≥64 位熵稳定 hash 后缀，幂等 |
 
 ### 3.1 不变量 ③ 细节
@@ -64,6 +64,8 @@
 - `ValidatePathWithinRoot(WorkspacesRoot, envRoot)` —— 不变量②；
 - `ValidateCwdWithinWorkspace(envRoot, workDir)` —— 不变量①。
 
+不变量②的解析统一走 `util.ResolveSymlinksBestEffort`（Unix 跟随 symlink、Windows 跟随 junction 并消除 8.3 短名与扩展长度前缀，不存在尾段保留 lexical）。root/path 两侧同一种规范化，避免「一侧解析、另一侧保留原拼写」导致的假阳性逃逸（junction workspaces root + 尚未创建的 task 目录是合法形态，必须放行）。
+
 不变量③（key 清洗）在既有路径生成里已由 `readablePathSegment` + `taskKey` + `validateTaskRootRecord` 保障；新增的 `SanitizeWorkspaceKey` 作为可查询、可断言的独立实现，供后续以 §9.5 语义派生 key 时使用，本次不改变现有冻结路径。
 
 `local_directory` / `local-worktree` 任务运行在用户自有路径上，由既有 `validateLocalPath` 限定，不套用托管不变量。
@@ -77,6 +79,6 @@
 
 ## 5. 测试
 
-- `server/internal/service/preflight_test.go`：7 用例（含完整派发通过、四类缺字段、无目标/成员非派发）。
-- `server/internal/daemon/execenv/workspace_invariants_test.go`：三条不变量，各含正例断言 + 破坏例。
+- `server/internal/service/preflight_test.go`：9 用例（完整派发通过、四类缺字段、无目标/成员非派发、**create 预览无 ID 放行 + 非 create 无 ID 拒派**）。
+- `server/internal/daemon/execenv/workspace_invariants_test.go`：三条不变量，各含正例断言 + 破坏例，另含**假阳性回归**（symlink/junction root + 未创建尾段的 in-root 路径必须放行）。
 - 环境说明：`execenv` 全量单测中 7 个 `TestPrepareLocalWorktree*` 用例因本机 git 2.34.1 < 2.40 的 `git merge-tree` 签名变化而失败，属环境前置缺口，与本改动无关；service/handler 全量单测需测试库（本机无 Postgres）。

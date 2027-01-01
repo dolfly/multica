@@ -105,3 +105,38 @@ func TestPreflightDispatchRefusesMissingField(t *testing.T) {
 		})
 	}
 }
+
+// TestPreflightAllowsCreatePreviewWithoutID is the DO-908 regression test for
+// the blocking regression TO found: the create preview path (MUL-3375) builds a
+// synthetic db.Issue with no ID (the row does not exist yet), and preflight must
+// not refuse that legal shape — otherwise every "create issue + assign agent"
+// preview would report zero runs.
+func TestPreflightAllowsCreatePreviewWithoutID(t *testing.T) {
+	workspaceID := util.MustParseUUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+	agentID := util.MustParseUUID("11111111-2222-3333-4444-555555555555")
+
+	// Shape matches handler/issue_trigger.go's create preview: ID unset, valid
+	// workspace and agent assignee, IsCreate true.
+	createPreview := IssueTriggerInput{
+		Issue: db.Issue{
+			WorkspaceID:  workspaceID,
+			AssigneeType: pgtype.Text{String: "agent", Valid: true},
+			AssigneeID:   agentID,
+		},
+		IsCreate: true,
+	}
+
+	field, code := PreflightDispatch(createPreview)
+	if code != "" || field != "" {
+		t.Fatalf("create preview refused: field=%q code=%q, want pass", field, code)
+	}
+
+	// The same shape without IsCreate must still be refused (a non-create write
+	// must be bound to an existing issue row).
+	nonCreate := createPreview
+	nonCreate.IsCreate = false
+	field, code = PreflightDispatch(nonCreate)
+	if field != "issue.id" || code != dispatch.ReasonPreflightFailed {
+		t.Fatalf("non-create missing id: field=%q code=%q, want issue.id/preflight_failed", field, code)
+	}
+}
