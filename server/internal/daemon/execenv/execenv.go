@@ -662,6 +662,20 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 		}
 	}
 
+	// §9.5 path-safety invariants (DO-908): enforce them before the agent ever
+	// starts rather than let an escape detonate inside the run. local_directory
+	// and local-worktree tasks deliberately run against a user-owned path, which
+	// validateLocalPath already scopes, so the managed invariants apply only to
+	// the daemon-owned env-root flow.
+	if params.LocalWorkDir == "" && params.LocalWorktree == nil {
+		if err := ValidatePathWithinRoot(params.WorkspacesRoot, envRoot); err != nil {
+			return nil, fmt.Errorf("execenv: workspace path invariant: %w", err)
+		}
+		if err := ValidateCwdWithinWorkspace(envRoot, workDir); err != nil {
+			return nil, fmt.Errorf("execenv: cwd invariant: %w", err)
+		}
+	}
+
 	env := &Environment{
 		SkillDirectories:  make(map[string]string),
 		RootDir:           envRoot,

@@ -106,6 +106,12 @@ const (
 	// but the squad's handoff guard (round or daily limit) sent it to the squad
 	// leader instead. The leader's run covers the comment.
 	ReasonHandedToLeader ReasonCode = "handed_to_leader"
+	// ReasonPreflightFailed: a dispatch request was refused before any run was
+	// created because it is missing a required field or violates a structural
+	// precondition (DO-908, Symphony §5 pre-dispatch validation). The exact
+	// missing field is logged server-side; the wire code stays enumeration-safe
+	// and does not enumerate the request's internals.
+	ReasonPreflightFailed ReasonCode = "preflight_failed"
 	// ReasonInternalError: an unexpected server error prevented a clean decision.
 	ReasonInternalError ReasonCode = "internal_error"
 )
