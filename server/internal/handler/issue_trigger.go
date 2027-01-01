@@ -93,12 +93,18 @@ func logDeclinedIssueRun(ctx context.Context, issue db.Issue, trigger service.Is
 	if trigger.DeclineReason == ReasonDeferred {
 		level = slog.LevelDebug
 	}
-	slog.Log(ctx, level, "issue write did not start a run",
+	attrs := []any{
 		"issue_id", uuidToString(issue.ID),
 		"assignee_type", issue.AssigneeType.String,
 		"assignee_id", uuidToString(issue.AssigneeID),
 		"reason", trigger.DeclineReason,
-	)
+	}
+	if trigger.DeclineField != "" {
+		// Precise cause (which field was missing) is server-log-only, never on
+		// the wire (see admission.go).
+		attrs = append(attrs, "field", trigger.DeclineField)
+	}
+	slog.Log(ctx, level, "issue write did not start a run", attrs...)
 }
 
 // IssueRunOutcome tells the caller of an issue write what happened to the run

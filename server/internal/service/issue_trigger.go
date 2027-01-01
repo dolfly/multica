@@ -79,6 +79,10 @@ type IssueRunTrigger struct {
 	Source          RunEnqueueSource
 	WorkflowHandoff bool
 	DeclineReason   dispatch.ReasonCode
+	// DeclineField names the first missing/invalid dispatch field when
+	// DeclineReason is ReasonPreflightFailed. It is a precise cause for the
+	// restricted server log only, never the wire (see handler/admission.go).
+	DeclineField string
 }
 
 func declineRun(reason dispatch.ReasonCode) (IssueRunTrigger, bool) {
@@ -118,7 +122,16 @@ func allowAllAgents(db.Agent) bool { return true }
 //     assignee already holds a pending task the insert simply no-ops on the
 //     same unique index, so the assignee still ends up with one pending run.
 func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput, probe IssueTriggerProbe) (IssueRunTrigger, bool) {
+	// Structural preflight first (DO-908): a dispatch missing a required field
+	// is refused here with its field name, before any semantic admission runs.
+	if field, code := PreflightDispatch(in); code != "" {
+		return IssueRunTrigger{DeclineReason: code, DeclineField: field}, false
+	}
 	issue := in.Issue
+	// Preflight has already cleared a malformed agent/squad target; these two
+	// checks remain so a non-executing assignee (or no assignee) keeps the
+	// original "no run expected" short-circuit without running the semantic
+	// admission below.
 	if !issue.AssigneeType.Valid || !issue.AssigneeID.Valid {
 		return IssueRunTrigger{}, false
 	}
